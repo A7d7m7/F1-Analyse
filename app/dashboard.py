@@ -73,12 +73,23 @@ def cached_dataset(source: str, season: int, event: str, session_label: str, rou
     return load_dataset(source, request)
 
 
-@st.cache_data(show_spinner=False, max_entries=24, ttl=3600)
-def cached_telemetry(source: str, season: int, event: str, session_label: str, round_number: int | None, drivers: tuple[str, ...]):
-    frame = load_telemetry(source, SessionRequest(season, event, session_label, round_number), drivers)
+@st.cache_data(show_spinner=False, max_entries=40, ttl=3600)
+def cached_driver_telemetry(source: str, season: int, event: str, session_label: str, round_number: int | None, driver: str):
+    """One driver per cache entry: a failure is raised, hence never cached, and retried next time."""
+    frame = load_telemetry(source, SessionRequest(season, event, session_label, round_number), (driver,))
     if frame.empty:
-        raise ValueError("Aucune télémétrie disponible. Tu peux réessayer en rouvrant cette section.")
+        raise ValueError(f"aucune télémétrie pour {driver}")
     return frame
+
+
+def load_selected_telemetry(drivers: list[str]) -> tuple[pd.DataFrame, list[str]]:
+    frames, failed = [], []
+    for driver in sorted(drivers):
+        try:
+            frames.append(cached_driver_telemetry(source, int(season), event.strip(), session_label, int(selected_event["round"]), driver))
+        except Exception:  # FastF1 raises many types; the driver is reported as missing.
+            failed.append(driver)
+    return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), failed
 
 
 @st.cache_data(show_spinner=False, max_entries=40, ttl=12 * 3600)
@@ -103,12 +114,12 @@ def f1_account_panel():
         st.success("Compte F1 connecté")
         if st.button("Utiliser FastF1", key="use_f1", on_click=select_fastf1):
             cached_dataset.clear()
-            cached_telemetry.clear()
+            cached_driver_telemetry.clear()
             st.rerun()
         if st.button("Déconnecter le compte F1", key="disconnect_f1"):
             login.disconnect()
             cached_dataset.clear()
-            cached_telemetry.clear()
+            cached_driver_telemetry.clear()
             st.rerun()
     elif login.running():
         st.info("Connexion en attente, expiration après 5 minutes.")
@@ -229,17 +240,28 @@ st.markdown(
 )
 
 leader = filtered_summary.iloc[0]
-best_lap_row = filtered_summary.sort_values("BestLapSeconds").iloc[0]
-median_best = filtered_summary.sort_values("MedianPaceSeconds").iloc[0]
+
+
+def best_by(summary: pd.DataFrame, column: str) -> tuple[str, str | None]:
+    """(driver, formatted value) of the lowest valid measurement, or 'Indisponible'."""
+    valid = summary.dropna(subset=[column])
+    if valid.empty:
+        return "Indisponible", None
+    row = valid.sort_values(column).iloc[0]
+    return row["Driver"], row[column.removesuffix("Seconds")]  # e.g. BestLapSeconds -> BestLap
+
+
+best_lap_driver, best_lap_value = best_by(filtered_summary, "BestLapSeconds")
+median_driver, median_value = best_by(filtered_summary, "MedianPaceSeconds")
 total_pit_stops = int(filtered_summary["PitStops"].sum())
 
 kpi_1, kpi_2, kpi_3, kpi_4 = st.columns(4)
 with kpi_1:
     metric_card("Premier de la sélection", leader["Driver"])
 with kpi_2:
-    metric_card(("Meilleur tour hors stands · min:s" if source == "Jolpica" else "Meilleur tour propre · min:s"), best_lap_row["Driver"], best_lap_row["BestLap"])
+    metric_card(("Meilleur tour hors stands · min:s" if source == "Jolpica" else "Meilleur tour propre · min:s"), best_lap_driver, best_lap_value)
 with kpi_3:
-    metric_card(("Médiane hors stands · min:s" if source == "Jolpica" else "Rythme médian propre · min:s"), median_best["Driver"], median_best["MedianPace"])
+    metric_card(("Médiane hors stands · min:s" if source == "Jolpica" else "Rythme médian propre · min:s"), median_driver, median_value)
 with kpi_4:
     metric_card("Arrêts de la sélection", total_pit_stops)
 
@@ -316,12 +338,10 @@ if section == "Télémétrie" and source == "Jolpica":
 
 if section == "Télémétrie" and source != "Jolpica":
     st.caption("La télémétrie se charge à la demande. FastF1 télécharge les flux de la session au premier accès ; seuls les meilleurs tours des pilotes sélectionnés sont extraits et conservés.")
-    try:
-        with st.spinner("Chargement de la télémétrie des pilotes sélectionnés…"):
-            telemetry = cached_telemetry(source, int(season), event.strip(), session_label, int(selected_event["round"]), tuple(sorted(selected_drivers)))
-    except Exception as exc:
-        st.warning(f"Télémétrie indisponible : {exc}")
-        telemetry = pd.DataFrame()
+    with st.spinner("Chargement de la télémétrie des pilotes sélectionnés…"):
+        telemetry, telemetry_failed = load_selected_telemetry(selected_drivers)
+    if telemetry_failed:
+        st.warning(f"Télémétrie indisponible pour : {', '.join(telemetry_failed)}. Rouvre cette section pour réessayer.")
     if telemetry.empty:
         st.warning("Aucune télémétrie disponible pour cette session.")
     else:

@@ -16,3 +16,8 @@ reports/*.pdf
 .env
 .DS_Store
 Thumbs.db
+
+# Packaging artefacts
+*.egg-info/
+build/
+dist/

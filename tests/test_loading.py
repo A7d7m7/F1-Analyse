@@ -72,7 +72,10 @@ def test_session_flags_disable_weather_and_enable_messages(monkeypatch, tmp_path
 
 
 def fake_results(rows):
-    return pd.DataFrame(rows, columns=['Abbreviation', 'TeamName', 'Position', 'Status', 'Laps', 'Time'])
+    """rows: [abbreviation, team, position, status, laps, time_seconds or None]."""
+    frame = pd.DataFrame([row[:5] for row in rows], columns=['Abbreviation', 'TeamName', 'Position', 'Status', 'Laps'])
+    frame['Time'] = pd.to_timedelta([row[5] for row in rows], unit='s')
+    return frame
 
 
 def test_fastf1_keeps_every_classified_driver_and_official_times(monkeypatch, tmp_path):
@@ -83,9 +86,9 @@ def test_fastf1_keeps_every_classified_driver_and_official_times(monkeypatch, tm
         'FastF1Generated': [False, False, False, True],  # BBB retired during lap 2
     })
     results = fake_results([
-        ['AAA', 'T1', 1, 'Finished', 2, pd.Timedelta(seconds=120)],
-        ['BBB', 'T2', 2, 'Retired', 1, pd.NaT],
-        ['CCC', 'T3', 3, 'Did not start', 0, pd.NaT],  # no lap at all
+        ['AAA', 'T1', 1, 'Finished', 2, 120],
+        ['BBB', 'T2', 2, 'Retired', 1, None],
+        ['CCC', 'T3', 3, 'Did not start', 0, None],  # no lap at all
     ])
     session = SimpleNamespace(laps=laps, results=results, event={'EventName': 'Monaco Grand Prix'})
     monkeypatch.setattr(loader, '_load_session', lambda request, telemetry: session)
@@ -100,8 +103,8 @@ def test_fastf1_keeps_every_classified_driver_and_official_times(monkeypatch, tm
 
 
 def test_official_race_time_accepts_totals_or_gaps():
-    totals = fake_results([['A', 'T', 1, 'Finished', 2, pd.Timedelta(seconds=3600)], ['B', 'T', 2, 'Finished', 2, pd.Timedelta(seconds=3604)]])
-    gaps = fake_results([['A', 'T', 1, 'Finished', 2, pd.Timedelta(seconds=3600)], ['B', 'T', 2, 'Finished', 2, pd.Timedelta(seconds=4)]])
+    totals = fake_results([['A', 'T', 1, 'Finished', 2, 3600], ['B', 'T', 2, 'Finished', 2, 3604]])
+    gaps = fake_results([['A', 'T', 1, 'Finished', 2, 3600], ['B', 'T', 2, 'Finished', 2, 4]])
     assert loader._official_race_times(totals).tolist() == [3600, 3604]
     assert loader._official_race_times(gaps).tolist() == [3600, 3604]
 

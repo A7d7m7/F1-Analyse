@@ -53,7 +53,8 @@ def test_teammates_have_consistent_styles_in_selection_order(teammates, name):
     ]:
         assert traces[driver].line.dash == dash
         assert traces[driver].marker.symbol == symbol
-        assert "markers" in traces[driver].mode
+        # Lap charts show one marker per lap; telemetry (hundreds of samples) is lines only.
+        assert ("markers" in traces[driver].mode) == (name != "plot_telemetry")
     assert {traces[driver].line.color for driver in ["AAA", "BBB", "CCC"]} == {"#125ABC"}
     assert traces["DDD"].line.color == "#FF8000"
 
@@ -226,3 +227,10 @@ def test_plotting_does_not_mutate_input(teammates):
     for name in ["plot_lap_times", "plot_rolling_pace", "plot_cumulative_gap", "plot_telemetry", "plot_positions"]:
         make_chart(name, teammates, ["BBB", "AAA"])
     pd.testing.assert_frame_equal(teammates, original)
+
+
+def test_telemetry_lines_have_no_markers():
+    from f1_analysis.plots import plot_telemetry
+    from f1_analysis.sample_data import build_demo_telemetry
+    fig = plot_telemetry(build_demo_telemetry(), ['VER', 'LEC'], 'Speed')
+    assert all(trace.mode == 'lines' for trace in fig.data)

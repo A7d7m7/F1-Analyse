@@ -5,6 +5,8 @@ import logging
 import numpy as np
 import pandas as pd
 
+from f1_analysis.config import RACE_LIKE_SESSIONS
+
 
 logger = logging.getLogger(__name__)
 
@@ -176,7 +178,7 @@ def session_summary(laps: pd.DataFrame) -> pd.DataFrame:
 
 def summarise(laps: pd.DataFrame, session_label: str) -> pd.DataFrame:
     """Choose race classification or best-lap ranking for the session type."""
-    return race_summary(laps) if session_label in {"Race", "Sprint"} else session_summary(laps)
+    return race_summary(laps) if session_label in RACE_LIKE_SESSIONS else session_summary(laps)
 
 
 def stint_summary(laps: pd.DataFrame) -> pd.DataFrame:

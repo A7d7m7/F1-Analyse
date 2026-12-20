@@ -8,7 +8,7 @@ from typing import Any
 import pandas as pd
 
 from f1_analysis import cache, config
-from f1_analysis.config import SESSION_LABELS
+from f1_analysis.config import RACE_LIKE_SESSIONS, SESSION_LABELS
 from f1_analysis.sample_data import build_demo_telemetry, load_demo_dataset
 
 logger = logging.getLogger(__name__)
@@ -82,9 +82,6 @@ def load_fastf1_dataset(request: SessionRequest) -> tuple[pd.DataFrame, pd.DataF
     }
     cache.write_frame(key, laps, metadata)
     return laps, empty_telemetry(), metadata
-
-
-RACE_LIKE_SESSIONS = {"Race", "Sprint"}
 
 
 def _official_race_times(results: pd.DataFrame) -> pd.Series:

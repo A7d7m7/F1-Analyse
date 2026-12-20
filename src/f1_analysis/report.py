@@ -1,15 +1,19 @@
 from html import escape
-from f1_analysis.metrics import race_summary, stint_summary
+from f1_analysis.config import RACE_LIKE_SESSIONS
+from f1_analysis.metrics import stint_summary, summarise
 from f1_analysis.plots import plot_lap_times, plot_strategy, plot_cumulative_gap
 
 
 def build_report(laps, metadata, drivers, reference):
     selected = laps[laps.Driver.isin(drivers)]
-    summary = race_summary(laps)
+    race_like = metadata["session"] in RACE_LIKE_SESSIONS
+    summary = summarise(laps, metadata["session"])
     summary = summary[summary.Driver.isin(drivers)]
     title = escape(f"{metadata['season']} · {metadata['event']} · {metadata['session']}")
     jolpica = metadata["source"] == "Jolpica"
-    figures = [plot_lap_times(selected, drivers), plot_cumulative_gap(selected, drivers, reference)]
+    figures = [plot_lap_times(selected, drivers)]
+    if race_like:
+        figures.append(plot_cumulative_gap(selected, drivers, reference))
     if not jolpica:
         figures.append(plot_strategy(selected, drivers))
     pace_note = "Rythme hors tour d’arrêt et tour suivant, sans filtrage Safety Car/VSC ni validation des suppressions. Aucun tour certifié propre." if jolpica else "Rythme : tours précis, non supprimés, hors stands, sous drapeau vert uniquement. Les statuts inconnus sont exclus."

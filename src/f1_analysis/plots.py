@@ -66,7 +66,7 @@ def _value_hover(x_title, y_title, x_format=".0f", y_format=".3f"):
 
 def _line_chart(
     frame, source, drivers, *, x, y, y_title, x_title="Tour",
-    height=390, x_format=".0f", y_format=".3f",
+    height=390, x_format=".0f", y_format=".3f", markers=True,
 ):
     colors = driver_colors(source, drivers)
     styles = _driver_styles(source, drivers, colors)
@@ -78,7 +78,7 @@ def _line_chart(
         color_discrete_map=colors,
         category_orders={"Driver": list(dict.fromkeys(drivers))},
         custom_data=["Driver"],
-        markers=True,
+        markers=markers,
         template=PLOT_TEMPLATE,
         labels={x: x_title, y: y_title, "Driver": "Pilote"},
     )
@@ -260,4 +260,5 @@ def plot_telemetry(telemetry: pd.DataFrame, drivers: list[str], metric: str) -> 
         frame, telemetry, drivers, x="Distance", y=metric,
         x_title="Distance (m)", y_title=label, height=430,
         x_format=".1f", y_format=value_format,
+        markers=False,  # hundreds of samples per lap: markers would hide the curve
     )

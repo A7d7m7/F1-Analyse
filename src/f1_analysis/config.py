@@ -17,6 +17,9 @@ SESSION_LABELS = {
     "Practice 3": "FP3",
 }
 
+# Sessions where the n-th lap of every driver is the same race checkpoint.
+RACE_LIKE_SESSIONS = frozenset({"Race", "Sprint"})
+
 DRIVER_COLORS = {
     "VER": "#3671C6",
     "PER": "#3671C6",

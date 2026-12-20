@@ -16,11 +16,13 @@ if str(SRC_DIR) not in sys.path:
 from f1_analysis.f1_auth import F1Login
 from f1_analysis.comparison import telemetry_delta, gain_zones, simulate_strategy
 from f1_analysis.report import build_report
-from f1_analysis.config import DEFAULT_EVENT, DEFAULT_SEASON, SESSION_LABELS
+from f1_analysis.config import DEFAULT_EVENT, DEFAULT_SEASON, RACE_LIKE_SESSIONS, SESSION_LABELS
 from f1_analysis.data_loader import SessionRequest, load_dataset, load_telemetry
-from f1_analysis.metrics import driver_options, prepare_laps, race_summary, stint_summary
+from f1_analysis.metrics import driver_options, prepare_laps, stint_summary, summarise
+from f1_analysis.stats import pace_difference
 from f1_analysis.plots import (
     plot_cumulative_gap,
+    plot_positions,
     plot_lap_times,
     plot_rolling_pace,
     plot_sector_box,
@@ -229,7 +231,8 @@ reference_driver = st.sidebar.selectbox(
     index=0,
 )
 
-summary = race_summary(laps)
+race_like = session_label in RACE_LIKE_SESSIONS
+summary = summarise(laps, session_label)
 filtered_summary = summary[summary["Driver"].isin(selected_drivers)]
 
 st.caption("RACE ENGINEERING / PERFORMANCE LAB")
@@ -257,7 +260,7 @@ total_pit_stops = int(filtered_summary["PitStops"].sum())
 
 kpi_1, kpi_2, kpi_3, kpi_4 = st.columns(4)
 with kpi_1:
-    metric_card("Premier de la sélection", leader["Driver"])
+    metric_card("Premier de la sélection" if race_like else "Plus rapide de la sélection", leader["Driver"])
 with kpi_2:
     metric_card(("Meilleur tour hors stands · min:s" if source == "Jolpica" else "Meilleur tour propre · min:s"), best_lap_driver, best_lap_value)
 with kpi_3:
@@ -279,9 +282,14 @@ section = st.radio("Analyse", ["Vue générale", "Rythme", "Stratégie", "Télé
 if section == "Vue générale":
     left, right = st.columns([1.1, 0.9])
     with left:
-        st.markdown("<div class='section-title'>Écart cumulé en course</div>", unsafe_allow_html=True)
-        st.plotly_chart(plot_cumulative_gap(laps, selected_drivers, reference_driver), width="stretch")
-        st.caption("Écart au même numéro de tour : ce graphique ne représente pas un intervalle en direct. Aucune extrapolation après un abandon ; une donnée manquante interrompt la série.")
+        if race_like:
+            st.markdown("<div class='section-title'>Écart cumulé en course</div>", unsafe_allow_html=True)
+            st.plotly_chart(plot_cumulative_gap(laps, selected_drivers, reference_driver), width="stretch")
+            st.caption("Écart au même numéro de tour : ce graphique ne représente pas un intervalle en direct. Aucune extrapolation après un abandon ; une donnée manquante interrompt la série.")
+        else:
+            st.markdown("<div class='section-title'>Temps au tour</div>", unsafe_allow_html=True)
+            st.plotly_chart(plot_lap_times(laps, selected_drivers), width="stretch")
+            st.caption("Hors course, chaque tour est une tentative indépendante : pas d’écart cumulé ni de tours de retard. Classement par meilleur tour propre.")
     with right:
         st.markdown("<div class='section-title'>Synthèse pilotes</div>", unsafe_allow_html=True)
         display_cols = [
@@ -299,6 +307,13 @@ if section == "Vue générale":
             hide_index=True,
             width="stretch",
         )
+    if race_like and "Position" in laps and laps["Position"].notna().any():
+        st.markdown("<div class='section-title'>Positions tour par tour</div>", unsafe_allow_html=True)
+        try:
+            st.plotly_chart(plot_positions(laps, selected_drivers), width="stretch")
+            st.caption("Position officielle à la fin de chaque tour, selon la source. Les marqueurs indiquent les entrées aux stands.")
+        except ValueError as exc:
+            st.info(str(exc))
 
 if section == "Rythme":
     st.markdown("<div class='section-title'>Temps au tour</div>", unsafe_allow_html=True)
@@ -314,6 +329,25 @@ if section == "Rythme":
             st.info("Temps par secteur indisponibles avec Jolpica.")
         else:
             st.plotly_chart(plot_sector_box(laps, selected_drivers), width="stretch")
+
+if section == "Rythme" and len(selected_drivers) >= 2:
+    st.markdown("<div class='section-title'>L’écart de rythme est-il significatif ?</div>", unsafe_allow_html=True)
+    rows = []
+    for driver in [d for d in selected_drivers if d != reference_driver]:
+        try:
+            result = pace_difference(laps, driver, reference_driver)
+        except ValueError as exc:
+            rows.append({"Pilote": driver, "Écart médian (s)": None, "IC 95 % (s)": str(exc), "Conclusion": "Indisponible"})
+            continue
+        rows.append({
+            "Pilote": driver,
+            "Écart médian (s)": round(result["difference"], 3),
+            "IC 95 % (s)": f"[{result['ci_low']:+.3f} ; {result['ci_high']:+.3f}]",
+            "Tours comparés": f"{result['n_driver']} / {result['n_reference']}",
+            "Conclusion": ("Plus rapide" if result["difference"] < 0 else "Plus lent") if result["conclusive"] else "Non distinguable",
+        })
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch", alt=f"Écart de rythme médian par rapport à {reference_driver}")
+    st.caption(f"Différence des médianes des tours de rythme par rapport à {reference_driver}, intervalle bootstrap à 95 %. « Non distinguable » : l’intervalle contient zéro. Les tours ne sont pas indépendants (carburant, pneus, trafic) : l’intervalle mesure la variabilité de ces tours, pas une cause.")
 
 if section == "Stratégie" and source == "Jolpica":
     st.subheader("Arrêts aux stands")
@@ -360,7 +394,14 @@ if section == "Télémétrie" and source != "Jolpica":
                     fig = px.line(delta, x="Distance", y="DeltaSeconds", template="plotly_dark", labels={"Distance": "Distance (m)", "DeltaSeconds": f"Écart {compared} − {ref} (s)"})
                     st.plotly_chart(fig, width="stretch")
                     st.caption("Interpolation sur la distance commune. Écart positif : pilote comparé plus lent. Une variation négative indique une zone où il gagne du temps. Résolution indicative, sans attribution automatique aux virages.")
-                    st.dataframe(gain_zones(delta), hide_index=True)
+                    st.dataframe(
+                        gain_zones(delta), hide_index=True,
+                        column_config={
+                            "Début (m)": st.column_config.NumberColumn(format="%.0f"),
+                            "Fin (m)": st.column_config.NumberColumn(format="%.0f"),
+                            "Variation écart (s)": st.column_config.NumberColumn(format="%+.3f"),
+                        },
+                    )
                     st.plotly_chart(plot_telemetry(telemetry, [compared, ref], "Brake"), width="stretch")
                 except ValueError as exc:
                     st.warning(str(exc))

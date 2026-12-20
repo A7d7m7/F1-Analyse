@@ -79,3 +79,25 @@ def test_qualifying_has_no_race_progress_views(monkeypatch):
     titles = ' '.join(md.value for md in app.markdown)
     assert 'Écart cumulé' not in titles and 'Positions tour par tour' not in titles
     assert app.metric[0].label == 'Plus rapide de la sélection'
+
+
+def test_openf1_source_renders_every_section(monkeypatch):
+    import sys
+    import pandas as pd
+    import streamlit as st
+    import f1_analysis.data_loader as loader
+    from f1_analysis.sample_data import build_demo_telemetry
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_openf1 import frame
+    st.cache_data.clear()
+    meta = dict(source='OpenF1', season=2024, event='Canadian Grand Prix', session='Race')
+    monkeypatch.setattr(loader, 'load_dataset', lambda *args: (frame(), pd.DataFrame(), meta))
+    monkeypatch.setattr(loader, 'load_telemetry', lambda source, request, drivers: build_demo_telemetry().query('Driver in @drivers').assign(Driver=lambda f: f.Driver.map({'VER': 'NOR', 'LEC': 'SAR'}).fillna(f.Driver)))
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / 'app/dashboard.py', default_timeout=30)
+    app.session_state['data_source'] = 'OpenF1'
+    app.run()
+    assert not app.exception
+    assert any('Rythme propre OpenF1' in caption.value for caption in app.caption)
+    for section in ['Rythme', 'Stratégie', 'Télémétrie', 'Simulation', 'Données et rapport']:
+        app.radio(key='analysis_section').set_value(section).run()
+        assert not app.exception, section

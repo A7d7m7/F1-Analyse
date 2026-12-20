@@ -23,6 +23,7 @@ class SessionRequest:
     event: str
     session_label: str
     round: int | None = None  # Stable identifier; names change between sources and years.
+    date: str | None = None  # Race day (YYYY-MM-DD): finds the weekend in OpenF1.
 
     @property
     def fastf1_session_code(self) -> str:
@@ -50,6 +51,11 @@ def load_dataset(
             raise ValueError("Une session est nécessaire pour Jolpica.")
         from f1_analysis.jolpica import load_jolpica_dataset
         return load_jolpica_dataset(request)
+    if source == "OpenF1":
+        if request is None:
+            raise ValueError("Une session est nécessaire pour OpenF1.")
+        from f1_analysis.openf1 import load_openf1_dataset
+        return load_openf1_dataset(request)
     if source == "Demo locale":
         if request is None:
             return load_demo_dataset()
@@ -241,6 +247,9 @@ def load_telemetry(source: str, request: SessionRequest, drivers: tuple[str, ...
     if source == "Demo locale":
         frame = build_demo_telemetry()
         return frame[frame.Driver.isin(drivers)]
+    if source == "OpenF1":
+        from f1_analysis.openf1 import load_openf1_telemetry
+        return load_openf1_telemetry(request, drivers)
     frames, missing = [], []
     for driver in drivers:
         cached = cache.read_frame(

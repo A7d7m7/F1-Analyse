@@ -1,5 +1,9 @@
 # Journal des changements
 
+## 20 décembre 2026 — Source OpenF1
+
+Jolpica était lent au premier chargement (~9 s : 100 chronos par page). Ajout d'OpenF1, gratuit et sans compte, pour 2023 et après : ~4 s, avec en plus pneus, secteurs, positions et télémétrie, qui demandaient jusqu'ici un abonnement F1 TV. Le week-end est retrouvé par la date de course. Tours propres : hors Safety Car, VSC, drapeau rouge et tours supprimés, d'après les messages de la direction de course ; les jaunes locaux ne sont pas filtrés. L'écart cumulé est mesuré avec les horodatages de début de tour : à Monaco 2024, le tour 1 sans durée (drapeau rouge) ne vide plus le graphique. Vérifié sur Monaco et Canada 2024 (classements, Safety Cars, relais, vitesse).
+
 ## 20 décembre 2026 — Fiabilisation et industrialisation
 
 Travail mené par Claude Code (pilotage, intégration) et Codex (audit indépendant, implémentation de `metrics.py`, `comparison.py`, `stats.py`, `plots.py`). Détails : `docs/ai/`.

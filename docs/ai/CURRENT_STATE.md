@@ -4,7 +4,7 @@
 
 ## Terminé
 B1 → B21 et FR-a → FR-d (voir [BACKLOG.md](BACKLOG.md), [REVIEW_LOG.md](REVIEW_LOG.md)).
-Tests : **149 passés, 0 avertissement**, ~6 s, hors ligne (base : 26 tests, 15 avertissements).
+Tests : **160 passés, 0 avertissement**, ~6 s, hors ligne (base : 26 tests, 15 avertissements).
 Installation propre vérifiée sous Python 3.13 ; application vérifiée dans un navigateur (Jolpica réel, Monaco 2024).
 
 ## Mesures (même jeu : Jolpica Monaco 2024, 1 237 tours)

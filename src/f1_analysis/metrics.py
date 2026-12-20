@@ -229,23 +229,46 @@ def calculate_degradation(stint_laps: pd.DataFrame) -> float:
     return round(float(slope), 4)
 
 
+def _lap_end_seconds(prepared: pd.DataFrame) -> pd.Series:
+    """Seconds from the race start to each lap's end, from lap start timestamps.
+
+    A lap ends when the next one starts (or start + duration for the last
+    lap), so a missing duration does not corrupt the following laps.
+    """
+    starts = pd.to_datetime(prepared["LapStartTime"], utc=True, errors="coerce", format="ISO8601")
+    following = starts.groupby(prepared["Driver"]).shift(-1)
+    next_is_consecutive = prepared.groupby("Driver")["LapNumber"].shift(-1).eq(prepared["LapNumber"] + 1)
+    ends = following.where(next_is_consecutive)
+    ends = ends.fillna(starts + pd.to_timedelta(prepared["LapTimeSeconds"], unit="s"))
+    return (ends - starts.min()).dt.total_seconds()
+
+
 def cumulative_gap(laps: pd.DataFrame, reference_driver: str) -> pd.DataFrame:
+    """Gap to the reference at the end of each lap number (not a live interval).
+
+    With lap start timestamps (OpenF1) the gap is measured at the line; otherwise
+    lap durations are summed and a missing lap interrupts the series.
+    """
     prepared = prepare_laps(laps)
-    prepared = prepared.loc[~_flag(prepared, "FastF1Generated")]
+    prepared = prepared.loc[~_flag(prepared, "FastF1Generated")].copy()
+    timestamped = "LapStartTime" in prepared and prepared["LapStartTime"].notna().any()
+    if timestamped:
+        prepared["ElapsedAtLapEnd"] = _lap_end_seconds(prepared)
     pivot = prepared.pivot_table(
         index="LapNumber",
         columns="Driver",
-        values="CumulativeRaceTime",
+        values="ElapsedAtLapEnd" if timestamped else "CumulativeRaceTime",
         aggfunc="min",
     ).sort_index()
     if reference_driver not in pivot:
         raise ValueError(f"Écart cumulé indisponible : aucun temps au tour pour {reference_driver}.")
 
-    for driver in pivot:
-        group = prepared[prepared["Driver"].eq(driver)]
-        invalid = group["LapTimeSeconds"].isna() | group["LapNumber"].diff().fillna(group["LapNumber"]).ne(1)
-        if invalid.any():
-            pivot.loc[pivot.index >= group.loc[invalid, "LapNumber"].min(), driver] = np.nan
+    if not timestamped:
+        for driver in pivot:
+            group = prepared[prepared["Driver"].eq(driver)]
+            invalid = group["LapTimeSeconds"].isna() | group["LapNumber"].diff().fillna(group["LapNumber"]).ne(1)
+            if invalid.any():
+                pivot.loc[pivot.index >= group.loc[invalid, "LapNumber"].min(), driver] = np.nan
     gaps = pivot.subtract(pivot[reference_driver], axis=0)
     gaps = gaps.reset_index().melt(id_vars="LapNumber", var_name="Driver", value_name="GapSeconds")
     return gaps.dropna()

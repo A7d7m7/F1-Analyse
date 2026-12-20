@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 FALLBACK_PATH = Path(__file__).with_name("data") / "calendar_fallback.json"
 FIRST_JOLPICA_SEASON = 1996  # first season with lap times
 FIRST_FASTF1_SEASON = 2018  # first season with FastF1 timing data
+FIRST_OPENF1_SEASON = 2023  # first season covered by OpenF1
 
 
 class EventOption(TypedDict):
@@ -44,6 +45,8 @@ def available_seasons(source: str = "Jolpica", today: date | None = None) -> lis
     last = (today or date.today()).year
     if source == "FastF1":
         first = FIRST_FASTF1_SEASON
+    elif source == "OpenF1":
+        first = FIRST_OPENF1_SEASON
     elif source == "Jolpica":
         first = FIRST_JOLPICA_SEASON
     else:  # The demo does not depend on the calendar: offer the bundled seasons.

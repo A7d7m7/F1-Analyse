@@ -1,7 +1,7 @@
 # Tests
 
 ```bash
-python -m pytest            # 149 tests, ~6 s, hors ligne
+python -m pytest            # 160 tests, ~6 s, hors ligne
 ```
 
 - `tests/conftest.py` : fixture automatique qui **bloque le réseau** (`requests.Session.get`) et redirige `config.CACHE_DIR` vers un dossier temporaire. Aucun test ne lit le cache réel ni n'appelle une API.
@@ -11,6 +11,7 @@ python -m pytest            # 149 tests, ~6 s, hors ligne
 | Fichier | Couvre |
 |---|---|
 | `test_schedule.py` | saisons par source, calendrier embarqué, repli hors ligne, noms accentués |
+| `test_openf1.py` | drapeaux, tours supprimés, relais, positions, résultats, télémétrie, cache, 404/429 |
 | `test_jolpica.py` | pagination, 429, résolution par manche, cache, données manquantes |
 | `test_loading.py` | FastF1 (classement, tours générés, temps officiels), cache, droits |
 | `test_metrics.py`, `test_reliability.py` | validation, classement, écarts, drapeaux |

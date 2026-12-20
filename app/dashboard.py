@@ -70,8 +70,8 @@ st.markdown(
 
 
 @st.cache_data(show_spinner=False, max_entries=12, ttl=3600)
-def cached_dataset(source: str, season: int, event: str, session_label: str, round_number: int | None):
-    request = SessionRequest(season=season, event=event, session_label=session_label, round=round_number)
+def cached_dataset(source: str, season: int, event: str, session_label: str, round_number: int | None, event_date: str | None = None):
+    request = SessionRequest(season=season, event=event, session_label=session_label, round=round_number, date=event_date)
     return load_dataset(source, request)
 
 
@@ -84,10 +84,10 @@ class PartialTelemetry(Exception):
 
 
 @st.cache_data(show_spinner=False, max_entries=24, ttl=3600)
-def cached_telemetry(source: str, season: int, event: str, session_label: str, round_number: int | None, drivers: tuple[str, ...]):
+def cached_telemetry(source: str, season: int, event: str, session_label: str, round_number: int | None, event_date: str | None, drivers: tuple[str, ...]):
     """One batched load (a single FastF1 session). Only complete results are cached in memory;
     drivers that succeeded are also kept on disk, so a retry only loads the missing ones."""
-    frame = load_telemetry(source, SessionRequest(season, event, session_label, round_number), drivers)
+    frame = load_telemetry(source, SessionRequest(season, event, session_label, round_number, event_date), drivers)
     loaded = set(frame["Driver"]) if "Driver" in frame else set()
     missing = sorted(set(drivers) - loaded)
     if missing:
@@ -97,7 +97,7 @@ def cached_telemetry(source: str, season: int, event: str, session_label: str, r
 
 def load_selected_telemetry(drivers: list[str]) -> tuple[pd.DataFrame, list[str]]:
     try:
-        return cached_telemetry(source, int(season), event.strip(), session_label, int(selected_event["round"]), tuple(sorted(set(drivers)))), []
+        return cached_telemetry(source, int(season), event.strip(), session_label, int(selected_event["round"]), selected_event.get("date") or None, tuple(sorted(set(drivers)))), []
     except PartialTelemetry as partial:
         return partial.frame, partial.missing
     except Exception:  # FastF1 raises many types; every driver is reported as missing.
@@ -171,7 +171,10 @@ def metric_card(label: str, value: object) -> None:
 
 with st.sidebar:
     st.title("F1 Analytics")
-    source = st.radio("Source", ["Jolpica", "Demo locale", "FastF1"], horizontal=False, key="data_source")
+    source = st.radio(
+        "Source", ["Jolpica", "OpenF1", "Demo locale", "FastF1"], horizontal=False, key="data_source",
+        captions=["Gratuit · courses depuis 1996", "Gratuit · 2023+, pneus, secteurs, télémétrie", "Hors ligne · données synthétiques", "Compte F1 TV"],
+    )
 
     with st.expander("Connexion au compte F1", expanded=source == "FastF1"):
         render_account_panel()
@@ -207,7 +210,7 @@ with st.sidebar:
     st.caption(f"Circuit sélectionné : {selected_event['location']} – {selected_event['country']}")
     if source != "Demo locale" and not calendar_online:
         st.caption("Calendrier hors ligne : copie embarquée, possiblement moins à jour.")
-    st.caption("Jolpica : gratuit, courses uniquement, temps au tour depuis 1996. FastF1 : connexion F1 TV nécessaire pour les archives.")
+    st.caption("Premier chargement d’une course : ~4 s avec OpenF1, ~9 s avec Jolpica ; ensuite instantané (cache local).")
 
 
 if source == "FastF1" and not f1_login().connected():
@@ -216,7 +219,7 @@ if source == "FastF1" and not f1_login().connected():
 
 try:
     with st.spinner("Chargement des temps, pneus et résultats — sans télémétrie…"):
-        laps, telemetry, metadata = cached_dataset(source, int(season), event.strip(), session_label, int(selected_event["round"]))
+        laps, telemetry, metadata = cached_dataset(source, int(season), event.strip(), session_label, int(selected_event["round"]), selected_event.get("date") or None)
 except Exception as exc:
     st.error(str(exc))
     st.info("Bascule sur « Demo locale » pour explorer le tableau de bord sans connexion.")
@@ -284,6 +287,8 @@ if "OfficialPosition" not in laps:
     st.caption("Ordre indicatif : tours parcourus, puis temps cumulé. Les statuts d’arrivée ne sont pas disponibles.")
 if source == "Jolpica":
     st.info("Jolpica : temps hors tour d’arrêt et tour suivant. Les drapeaux, suppressions de tours et pneus sont inconnus : le rythme peut inclure Safety Car, VSC ou trafic. Aucun tour n’est certifié propre.")
+elif source == "OpenF1":
+    st.caption("Rythme propre OpenF1 : hors stands, tours non supprimés, hors Safety Car, VSC et drapeau rouge (messages de la direction de course). Les drapeaux jaunes locaux ne sont pas filtrés.")
 else:
     st.caption("Rythme propre : tours précis et non supprimés, hors entrée/sortie des stands, avec TrackStatus = 1. Un statut inconnu est exclu.")
 section = st.radio("Analyse", ["Vue générale", "Rythme", "Stratégie", "Télémétrie", "Simulation", "Données et rapport"], horizontal=True, key="analysis_section")

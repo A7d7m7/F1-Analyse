@@ -53,22 +53,23 @@ Tableau de lecture en français, chronos formatés, filtre par pilote, vue techn
 
 ## Sources de données
 
-| Capacité | Jolpica · mode gratuit | FastF1 · mode détaillé | Démo locale |
-|---|---|---|---|
-| Compte requis | Non | F1 TV pour les archives détaillées | Non |
-| Saisons | 1996 → année en cours | 2018 → année en cours | Indépendante du calendrier |
-| Données | Réelles | Réelles, selon disponibilité | Synthétiques |
-| Sessions dans l’application | Course | Course, qualifications, sprint, essais | Exploration de l’interface |
-| Résultats et temps au tour | Oui | Oui | Générés |
-| Positions tour par tour | Oui | Oui (course, sprint) | Non |
-| Rythme | Hors stands, sans validation SC/VSC | Filtré sur les tours propres | Filtré sur les indicateurs simulés |
-| Arrêts | Tours et durées enregistrées | Identification des tours de stands | Simulés |
-| Pneus et relais | Indisponibles | Oui | Simulés |
-| Secteurs et télémétrie | Indisponibles | Oui | Simulés |
-| Simulation pédagogique | Désactivée | Course et sprint | Course et sprint |
-| Exports CSV et HTML | Oui | Oui | Oui |
+| Capacité | Jolpica · gratuit | OpenF1 · gratuit | FastF1 · détaillé | Démo locale |
+|---|---|---|---|---|
+| Compte requis | Non | Non | F1 TV pour les archives | Non |
+| Saisons | 1996 → année en cours | 2023 → année en cours | 2018 → année en cours | Indépendante du calendrier |
+| Premier chargement d’une course (mesuré) | ~9 s | ~4 s | Variable | Immédiat |
+| Données | Réelles | Réelles | Réelles, selon disponibilité | Synthétiques |
+| Sessions | Course | Course, qualifications, sprint, essais | Course, qualifications, sprint, essais | Exploration de l’interface |
+| Résultats et temps au tour | Oui | Oui | Oui | Générés |
+| Positions tour par tour | Oui | Oui | Oui (course, sprint) | Non |
+| Rythme | Hors stands, sans validation SC/VSC | Hors SC, VSC, drapeau rouge et tours supprimés | Tours propres (TrackStatus = 1) | Indicateurs simulés |
+| Arrêts | Tours et durées enregistrées | Tours et durée d’immobilisation | Tours de stands | Simulés |
+| Pneus et relais | Indisponibles | Oui | Oui | Simulés |
+| Secteurs et télémétrie | Indisponibles | Oui (≈ 3,7 Hz) | Oui | Simulés |
+| Simulation pédagogique | Désactivée | Course et sprint | Course et sprint | Course et sprint |
+| Exports CSV et HTML | Oui | Oui | Oui | Oui |
 
-**Jolpica suffit pour démarrer gratuitement.** Les fonctions qui nécessitent des données absentes affichent une explication ; elles ne sont pas alimentées avec des données inventées.
+**Jolpica et OpenF1 suffisent pour démarrer gratuitement.** OpenF1 est plus rapide et plus riche (pneus, secteurs, télémétrie), mais ne couvre que 2023 et après. Avec OpenF1, l’écart cumulé se mesure à la ligne grâce aux horodatages de début de tour : un tour sans durée (drapeau rouge) n’interrompt pas la série. Les drapeaux jaunes locaux ne sont pas filtrés du rythme. Les fonctions qui nécessitent des données absentes affichent une explication ; elles ne sont pas alimentées avec des données inventées.
 
 La démo produit les mêmes performances synthétiques quel que soit le circuit sélectionné. Elle sert à explorer l’application, pas à analyser le Grand Prix affiché.
 
@@ -201,6 +202,7 @@ F1-Analyse/
 │   └── dashboard.py          # Interface, navigation et filtres
 ├── src/f1_analysis/
 │   ├── jolpica.py            # API gratuite : calendrier, pagination, normalisation
+│   ├── openf1.py             # API gratuite 2023+ : tours, pneus, drapeaux, télémétrie
 │   ├── data_loader.py        # Routage des sources, FastF1 et classement officiel
 │   ├── cache.py              # Cache JSON sur disque (écriture atomique, TTL)
 │   ├── metrics.py            # Validation des tours, classements, synthèses
@@ -239,6 +241,7 @@ La suite couvre notamment :
 
 - les abandons, les non-partants, les tours générés par FastF1, les pénalités et les données de chronométrage manquantes ou corrompues (doublons, valeurs négatives ou infinies) ;
 - la résolution des courses par manche, les calendriers et les noms accentués ;
+- OpenF1 : neutralisations (SC, VSC, drapeau rouge), tours supprimés puis rétablis, relais, positions, télémétrie, écart mesuré par horodatage ;
 - le filtrage du rythme et le comptage des arrêts ;
 - la pagination Jolpica et la gestion des limites de requêtes ;
 - la réutilisation, l’expiration et la corruption du cache ;
@@ -248,7 +251,7 @@ La suite couvre notamment :
 - les exports HTML et les vues Streamlit avec `AppTest` ;
 - le parcours local de connexion F1, sans identifiants réels.
 
-Les 149 tests fonctionnent **hors ligne** : une fixture bloque le réseau et isole le cache. L’intégration continue les exécute sur Python 3.11, 3.13 et 3.14. Ils ne garantissent pas la disponibilité des API ni la validité d’un abonnement F1 TV. La connexion réelle reste à effectuer par le propriétaire du compte.
+Les 160 tests fonctionnent **hors ligne** : une fixture bloque le réseau et isole le cache. L’intégration continue les exécute sur Python 3.11, 3.13 et 3.14. Ils ne garantissent pas la disponibilité des API ni la validité d’un abonnement F1 TV. La connexion réelle reste à effectuer par le propriétaire du compte.
 
 ## Compétences mises en pratique
 

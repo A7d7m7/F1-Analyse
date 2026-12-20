@@ -23,3 +23,9 @@ Format court : contexte → décision → conséquences. Les plus récentes en b
 
 - **Contexte** : mesures initiales — `race_summary` 20 ms sur 1 237 tours réels, rendu d'une section ≤ 0,3 s.
 - **Décision** : aucune optimisation ; la complexité ajoutée ne serait pas justifiée. Seule correction : le panneau compte F1 ne se rafraîchit plus toutes les 2 s en permanence, uniquement pendant une connexion en attente.
+
+## TD-5 · OpenF1 comme deuxième source gratuite
+
+- **Contexte** : Jolpica met ~9 s à charger une course (100 chronos par page, ~16 pages espacées) et n'a ni pneus, ni secteurs, ni télémétrie.
+- **Décision** : adaptateur `openf1.py` (2023+). Le week-end est trouvé par **date de course** (leçon de TD-1 : pas par nom). Tours propres déduits des messages de la direction de course : un tour qui chevauche une période SC, VSC ou drapeau rouge est exclu, ainsi que les tours supprimés (et non rétablis). Les jaunes locaux ne sont pas filtrés : écart assumé et affiché. L'écart cumulé utilise les horodatages de début de tour quand ils existent.
+- **Mesures** : ~4 s par course à froid (vs ~9 s), télémétrie de deux pilotes en 1,4 s ; Monaco et Canada 2024 conformes aux résultats officiels ; écart final mesuré par horodatage 7,197 s vs 7,152 s officiel.

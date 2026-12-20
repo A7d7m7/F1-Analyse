@@ -136,7 +136,7 @@ def resolve_event(schedule: list[dict[str, Any]], name: str, location: str = "")
 
 
 def load_jolpica_dataset(request: Any) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
-    from f1_analysis.data_loader import empty_telemetry
+    from f1_analysis.data_loader import LAP_COLUMNS, empty_telemetry
 
     if request.session_label != "Race":
         raise ValueError("Le mode Jolpica analyse uniquement les courses (Race).")
@@ -153,7 +153,7 @@ def load_jolpica_dataset(request: Any) -> tuple[pd.DataFrame, pd.DataFrame, dict
             round_number, event_name = event["round"], event["name"]
 
         key = ("jolpica-race", request.season, round_number)
-        cached = cache.read_frame(key, cache.ttl_for_season(request.season))
+        cached = cache.read_frame(key, cache.ttl_for_season(request.season), LAP_COLUMNS)
         if cached is not None:
             return cached[0], empty_telemetry(), cached[1]
 

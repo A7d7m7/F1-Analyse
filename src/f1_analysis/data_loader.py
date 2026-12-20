@@ -13,6 +13,7 @@ from f1_analysis.sample_data import build_demo_telemetry, load_demo_dataset
 
 logger = logging.getLogger(__name__)
 
+LAP_COLUMNS = frozenset({"Driver", "LapNumber", "LapTimeSeconds"})
 TELEMETRY_COLUMNS = ["Driver", "LapNumber", "Distance", "ElapsedSeconds", "Speed", "Throttle", "Brake", "RPM", "nGear", "DRS"]
 
 
@@ -64,18 +65,13 @@ def load_dataset(
 
 def load_fastf1_dataset(request: SessionRequest) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     key = _cache_key(request, "laps")
-    cached = cache.read_frame(key, cache.ttl_for_season(request.season))
+    cached = cache.read_frame(key, cache.ttl_for_season(request.season), LAP_COLUMNS)
     if cached is not None:
         return cached[0], empty_telemetry(), cached[1]
     session = _load_session(request, telemetry=False)
 
     laps = _normalise_laps(session.laps, request, session.event.get("EventName", request.event))
-    if not session.results.empty:
-        results = session.results[["Abbreviation", "Position", "Status"]].rename(columns={"Abbreviation": "Driver", "Position": "OfficialPosition", "Status": "ResultStatus"})
-        laps = laps.merge(results, on="Driver", how="left")
-    if "TeamColor" in session.results:
-        colors = session.results.set_index("Abbreviation")["TeamColor"]
-        laps["TeamColor"] = laps["Driver"].map(colors)
+    laps = _attach_results(laps, session.results, request)
     metadata = {
         "source": "FastF1",
         "season": request.season,
@@ -86,6 +82,61 @@ def load_fastf1_dataset(request: SessionRequest) -> tuple[pd.DataFrame, pd.DataF
     }
     cache.write_frame(key, laps, metadata)
     return laps, empty_telemetry(), metadata
+
+
+RACE_LIKE_SESSIONS = {"Race", "Sprint"}
+
+
+def _official_race_times(results: pd.DataFrame) -> pd.Series:
+    """Total race time in seconds per result row.
+
+    Depending on the backend, FastF1 gives the winner's total time and either
+    the other drivers' total times or their gap to the winner. A total is never
+    shorter than the winner's time and a gap always is, so both are handled.
+    """
+    seconds = _timedelta_seconds(results.get("Time")).reindex(results.index)
+    position = pd.to_numeric(results.get("Position"), errors="coerce")
+    winner = seconds[position.eq(1)]
+    if winner.empty or pd.isna(winner.iloc[0]):
+        return pd.Series(float("nan"), index=results.index)
+    winner_time = float(winner.iloc[0])
+    return seconds.where(seconds >= winner_time, seconds + winner_time).where(seconds.notna())
+
+
+def _attach_results(laps: pd.DataFrame, results: pd.DataFrame, request: SessionRequest) -> pd.DataFrame:
+    """Merge the official classification; keep classified drivers without laps."""
+    if results is None or results.empty or "Abbreviation" not in results:
+        return laps
+    table = pd.DataFrame({"Driver": results["Abbreviation"]}, index=results.index)
+    table["OfficialPosition"] = pd.to_numeric(results.get("Position"), errors="coerce")
+    if "Status" in results:
+        table["ResultStatus"] = results["Status"]
+    if "TeamColor" in results:
+        table["TeamColor"] = results["TeamColor"]
+    if request.session_label in RACE_LIKE_SESSIONS:
+        if "Laps" in results and results["Laps"].notna().any():
+            table["OfficialLaps"] = pd.to_numeric(results["Laps"], errors="coerce")
+        table["OfficialRaceTimeSeconds"] = _official_race_times(results)
+    table = table.dropna(subset=["Driver"]).drop_duplicates("Driver")
+
+    missing = table.loc[~table["Driver"].isin(laps["Driver"]), "Driver"]
+    if not missing.empty:
+        # A placeholder keeps DNS / no-lap entries in the classification. It is
+        # flagged as generated so it never counts as a completed lap.
+        team = results.set_index("Abbreviation")["TeamName"] if "TeamName" in results else pd.Series(dtype=object)
+        placeholders = pd.DataFrame({
+            "Season": request.season,
+            "EventName": laps["EventName"].iloc[0] if "EventName" in laps and len(laps) else request.event,
+            "SessionName": request.session_label,
+            "LapNumber": 1,
+            "Driver": missing.to_numpy(),
+            "Team": missing.map(team).to_numpy() if len(team) else None,
+            "LapTimeSeconds": float("nan"),
+            "IsPitLap": False,
+            "FastF1Generated": True,
+        })
+        laps = pd.concat([laps, placeholders], ignore_index=True)
+    return laps.drop(columns=[c for c in table.columns if c != "Driver" and c in laps]).merge(table, on="Driver", how="left")
 
 
 def _normalise_laps(laps: pd.DataFrame, request: SessionRequest, event_name: str) -> pd.DataFrame:
@@ -123,6 +174,7 @@ def _normalise_laps(laps: pd.DataFrame, request: SessionRequest, event_name: str
         "Sector3Seconds",
         "IsPitLap",
         "IsAccurate", "TrackStatus", "Deleted", "IsPitInLap", "IsPitOutLap",
+        "FastF1Generated",  # unfinished retirement laps added by FastF1
     ]
     existing = [column for column in columns if column in frame.columns]
     return frame[existing].dropna(subset=["Driver", "LapNumber"])
@@ -176,7 +228,7 @@ def _load_session(request: SessionRequest, telemetry: bool) -> Any:
         import fastf1
     except ImportError as exc:
         raise RuntimeError("FastF1 non installé : installe les dépendances ou utilise la démo.") from exc
-    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache.ensure_private_dir(config.CACHE_DIR)
     fastf1.Cache.enable_cache(str(config.CACHE_DIR))
     session = fastf1.get_session(request.season, request.event_key, request.fastf1_session_code)
     session.load(laps=True, telemetry=telemetry, weather=False, messages=True)
@@ -193,7 +245,11 @@ def load_telemetry(source: str, request: SessionRequest, drivers: tuple[str, ...
         return frame[frame.Driver.isin(drivers)]
     frames, missing = [], []
     for driver in drivers:
-        cached = cache.read_frame(_cache_key(request, f"telemetry:{driver}"), cache.ttl_for_season(request.season))
+        cached = cache.read_frame(
+            _cache_key(request, f"telemetry:{driver}"),
+            cache.ttl_for_season(request.season),
+            frozenset({"Driver", "Distance"}),
+        )
         if cached is None:
             missing.append(driver)
         else:

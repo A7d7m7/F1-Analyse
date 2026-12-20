@@ -69,3 +69,54 @@ def test_session_flags_disable_weather_and_enable_messages(monkeypatch, tmp_path
     loader._load_session(request, telemetry=False)
     assert flags == [dict(laps=True, telemetry=False, weather=False, messages=True)]
     assert calls == [(2024, 8, 'R')]  # FastF1 is addressed by round, not by a name that may differ
+
+
+def fake_results(rows):
+    return pd.DataFrame(rows, columns=['Abbreviation', 'TeamName', 'Position', 'Status', 'Laps', 'Time'])
+
+
+def test_fastf1_keeps_every_classified_driver_and_official_times(monkeypatch, tmp_path):
+    request = setup_cache(monkeypatch, tmp_path)
+    laps = pd.DataFrame({
+        'Driver': ['AAA', 'AAA', 'BBB', 'BBB'], 'Team': ['T1', 'T1', 'T2', 'T2'], 'LapNumber': [1, 2, 1, 2],
+        'LapTime': pd.to_timedelta([60, 60, 59, None], unit='s'),
+        'FastF1Generated': [False, False, False, True],  # BBB retired during lap 2
+    })
+    results = fake_results([
+        ['AAA', 'T1', 1, 'Finished', 2, pd.Timedelta(seconds=120)],
+        ['BBB', 'T2', 2, 'Retired', 1, pd.NaT],
+        ['CCC', 'T3', 3, 'Did not start', 0, pd.NaT],  # no lap at all
+    ])
+    session = SimpleNamespace(laps=laps, results=results, event={'EventName': 'Monaco Grand Prix'})
+    monkeypatch.setattr(loader, '_load_session', lambda request, telemetry: session)
+    frame, _, metadata = loader.load_fastf1_dataset(request)
+    assert set(frame.Driver) == {'AAA', 'BBB', 'CCC'}
+    assert metadata['drivers'] == ['AAA', 'BBB', 'CCC']
+    by_driver = frame.groupby('Driver').first()
+    assert by_driver.loc['BBB', 'OfficialLaps'] == 1
+    assert by_driver.loc['CCC', 'OfficialLaps'] == 0
+    assert bool(frame.loc[frame.Driver.eq('CCC'), 'FastF1Generated'].all())
+    assert by_driver.loc['AAA', 'OfficialRaceTimeSeconds'] == 120
+
+
+def test_official_race_time_accepts_totals_or_gaps():
+    totals = fake_results([['A', 'T', 1, 'Finished', 2, pd.Timedelta(seconds=3600)], ['B', 'T', 2, 'Finished', 2, pd.Timedelta(seconds=3604)]])
+    gaps = fake_results([['A', 'T', 1, 'Finished', 2, pd.Timedelta(seconds=3600)], ['B', 'T', 2, 'Finished', 2, pd.Timedelta(seconds=4)]])
+    assert loader._official_race_times(totals).tolist() == [3600, 3604]
+    assert loader._official_race_times(gaps).tolist() == [3600, 3604]
+
+
+def test_cache_with_unexpected_schema_is_a_miss(monkeypatch, tmp_path):
+    request = setup_cache(monkeypatch, tmp_path)
+    key = loader._cache_key(request, 'laps')
+    cache.write_frame(key, pd.DataFrame({'unexpected': [1]}), {})
+    assert cache.read_frame(key, 60, loader.LAP_COLUMNS) is None
+    assert cache.read_frame(key, 60) is not None  # still readable without a schema
+
+
+def test_cache_folders_are_private(tmp_path):
+    import stat
+    target = tmp_path / 'new' / 'cache'
+    cache.ensure_private_dir(target)
+    assert stat.S_IMODE(target.stat().st_mode) == 0o700
+    assert stat.S_IMODE((tmp_path / 'new').stat().st_mode) == 0o700

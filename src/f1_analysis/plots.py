@@ -120,6 +120,23 @@ def _add_pit_markers(fig, frame, y, y_title, *, include_exit=True, y_format=".3f
         ))
 
 
+OUTLIER_FACTOR = 1.4  # pit laps are ~+25 %; red flags or stoppages are far above
+
+
+def _readable_lap_range(times: pd.Series) -> tuple[list[float], int] | None:
+    """Y range excluding extreme laps (e.g. a red flag lasting 40 min), and their count."""
+    valid = times.dropna()
+    if len(valid) < 4:
+        return None
+    upper = float(valid.median()) * OUTLIER_FACTOR
+    hidden = int(valid.gt(upper).sum())
+    if not hidden:
+        return None
+    lower = float(valid.min())
+    padding = (upper - lower) * 0.05
+    return [lower - padding, upper + padding], hidden
+
+
 def plot_lap_times(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
     frame = prepare_laps(laps)
     frame = frame[frame["Driver"].isin(drivers)]
@@ -128,6 +145,15 @@ def plot_lap_times(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
         y_title="Temps au tour (s)", height=440,
     )
     _add_pit_markers(fig, frame, "LapTimeSeconds", "Temps au tour (s)")
+    readable = _readable_lap_range(frame["LapTimeSeconds"])
+    if readable is not None:
+        y_range, hidden = readable
+        fig.update_yaxes(range=y_range)
+        fig.add_annotation(
+            text=f"{hidden} tour(s) hors échelle (> {y_range[1]:.0f} s : drapeau rouge, incident…)",
+            xref="paper", yref="paper", x=0, y=1.06, showarrow=False, xanchor="left",
+            font=dict(size=12, color="#fbbf24"),
+        )
     return fig
 
 

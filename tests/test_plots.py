@@ -234,3 +234,21 @@ def test_telemetry_lines_have_no_markers():
     from f1_analysis.sample_data import build_demo_telemetry
     fig = plot_telemetry(build_demo_telemetry(), ['VER', 'LEC'], 'Speed')
     assert all(trace.mode == 'lines' for trace in fig.data)
+
+
+def test_lap_chart_keeps_normal_laps_readable_and_reports_outliers():
+    import pandas as pd
+    from f1_analysis.plots import plot_lap_times
+    laps = pd.DataFrame({'Driver': ['A'] * 6, 'Team': 'T', 'LapNumber': range(1, 7),
+                         'LapTimeSeconds': [2500.0, 75.0, 75.5, 76.0, 75.2, 75.8]})  # lap 1: red flag
+    fig = plot_lap_times(laps, ['A'])
+    low, high = fig.layout.yaxis.range
+    assert low < 75.0 and 76.0 < high < 200
+    assert '1 tour(s) hors échelle' in fig.layout.annotations[0].text
+
+
+def test_lap_chart_without_outliers_keeps_autorange():
+    from f1_analysis.plots import plot_lap_times
+    from f1_analysis.sample_data import build_demo_laps
+    fig = plot_lap_times(build_demo_laps(), ['VER'])
+    assert fig.layout.yaxis.range is None and not fig.layout.annotations

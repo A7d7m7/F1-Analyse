@@ -52,3 +52,16 @@ def test_partial_telemetry_failure_names_missing_driver(monkeypatch):
     app.radio(key='analysis_section').set_value('Télémétrie').run()
     assert not app.exception
     assert any('LEC' in warning.value for warning in app.warning)
+
+
+def test_qualifying_has_no_race_progress_views(monkeypatch):
+    import streamlit as st
+    st.cache_data.clear()
+    app = AppTest.from_file(Path(__file__).resolve().parents[1] / 'app/dashboard.py', default_timeout=30)
+    app.session_state['data_source'] = 'Demo locale'
+    app.run()
+    app.selectbox(key='session_Demo locale').set_value('Qualifying').run()
+    assert not app.exception
+    titles = ' '.join(md.value for md in app.markdown)
+    assert 'Écart cumulé' not in titles and 'Positions tour par tour' not in titles
+    assert app.metric[0].label == 'Plus rapide de la sélection'

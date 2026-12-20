@@ -155,8 +155,8 @@ def render_account_panel():
         f1_account_panel()
 
 
-def metric_card(label: str, value: object, delta: object | None = None) -> None:
-    st.metric(label=label, value=value, delta=delta)
+def metric_card(label: str, value: object) -> None:
+    st.metric(label=label, value=value)
 
 
 with st.sidebar:
@@ -191,7 +191,7 @@ with st.sidebar:
     )
     selected_event = event_options[event_labels.index(selected_event_label)]
     event = selected_event["name"]
-    session_label = st.selectbox("Session", ["Race"] if source == "Jolpica" else list(SESSION_LABELS.keys()), index=0)
+    session_label = st.selectbox("Session", ["Race"] if source == "Jolpica" else list(SESSION_LABELS.keys()), index=0, key=f"session_{source}")
 
     st.divider()
     st.caption(f"Circuit sélectionné : {selected_event['location']} – {selected_event['country']}")
@@ -245,26 +245,26 @@ st.markdown(
 leader = filtered_summary.iloc[0]
 
 
-def best_by(summary: pd.DataFrame, column: str) -> tuple[str, str | None]:
-    """(driver, formatted value) of the lowest valid measurement, or 'Indisponible'."""
+def best_by(summary: pd.DataFrame, column: str) -> str:
+    """'DRV · m:ss.sss' for the lowest valid measurement, or 'Indisponible'."""
     valid = summary.dropna(subset=[column])
     if valid.empty:
-        return "Indisponible", None
+        return "Indisponible"
     row = valid.sort_values(column).iloc[0]
-    return row["Driver"], row[column.removesuffix("Seconds")]  # e.g. BestLapSeconds -> BestLap
+    return f"{row['Driver']} · {row[column.removesuffix('Seconds')]}"  # BestLapSeconds -> BestLap
 
 
-best_lap_driver, best_lap_value = best_by(filtered_summary, "BestLapSeconds")
-median_driver, median_value = best_by(filtered_summary, "MedianPaceSeconds")
+best_lap_text = best_by(filtered_summary, "BestLapSeconds")
+median_text = best_by(filtered_summary, "MedianPaceSeconds")
 total_pit_stops = int(filtered_summary["PitStops"].sum())
 
 kpi_1, kpi_2, kpi_3, kpi_4 = st.columns(4)
 with kpi_1:
     metric_card("Premier de la sélection" if race_like else "Plus rapide de la sélection", leader["Driver"])
 with kpi_2:
-    metric_card(("Meilleur tour hors stands · min:s" if source == "Jolpica" else "Meilleur tour propre · min:s"), best_lap_driver, best_lap_value)
+    metric_card(("Meilleur tour hors stands" if source == "Jolpica" else "Meilleur tour propre"), best_lap_text)
 with kpi_3:
-    metric_card(("Médiane hors stands · min:s" if source == "Jolpica" else "Rythme médian propre · min:s"), median_driver, median_value)
+    metric_card(("Médiane hors stands" if source == "Jolpica" else "Rythme médian propre"), median_text)
 with kpi_4:
     metric_card("Arrêts de la sélection", total_pit_stops)
 
@@ -306,6 +306,12 @@ if section == "Vue générale":
             filtered_summary[display_cols],
             hide_index=True,
             width="stretch",
+            column_config={
+                "Driver": "Pilote", "Team": "Écurie", "Laps": "Tours", "BestLap": "Meilleur tour",
+                "MedianPace": "Rythme médian", "PitStops": "Arrêts", "ResultStatus": "Statut",
+                "Gap": "Écart", "CleanLaps": "Tours propres",
+            },
+            alt="Synthèse des pilotes sélectionnés",
         )
     if race_like and "Position" in laps and laps["Position"].notna().any():
         st.markdown("<div class='section-title'>Positions tour par tour</div>", unsafe_allow_html=True)

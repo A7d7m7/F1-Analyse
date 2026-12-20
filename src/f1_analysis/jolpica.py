@@ -191,6 +191,18 @@ def _seconds(value: object) -> float:
     return result
 
 
+def driver_label(info: dict[str, Any]) -> str:
+    """Three-letter code when published (modern seasons), else 'D. Hill'.
+
+    Older seasons often lack codes; family names alone are ambiguous
+    (M. and R. Schumacher raced together from 1997 to 2006).
+    """
+    if info.get("code"):
+        return info["code"]
+    given, family = info.get("givenName", ""), info.get("familyName", "")
+    return f"{given[:1]}. {family}" if given and family else family or info["driverId"]
+
+
 def _official_time(result: dict[str, Any]) -> float:
     millis = result.get("Time", {}).get("millis")
     return float(millis) / 1000 if millis else float("nan")
@@ -229,7 +241,7 @@ def normalise(
                 "Season": request.season,
                 "EventName": event,
                 "SessionName": "Race",
-                "Driver": info.get("code") or driver_id,
+                "Driver": driver_label(info),
                 "Team": result["Constructor"]["name"],
                 "LapNumber": number,
                 "LapTimeSeconds": _seconds(timing.get("time")),

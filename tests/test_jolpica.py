@@ -147,3 +147,12 @@ def test_seasons_without_lap_times_are_refused_early():
     import f1_analysis.jolpica as jolpica
     with pytest.raises(ValueError, match='1996'):
         jolpica.load_jolpica_dataset(SessionRequest(1990, 'Monaco Grand Prix', 'Race', round=4))
+
+
+def test_driver_label_without_code_stays_unambiguous():
+    from f1_analysis.jolpica import driver_label
+    assert driver_label({'driverId': 'max_verstappen', 'code': 'VER'}) == 'VER'
+    michael = driver_label({'driverId': 'michael_schumacher', 'givenName': 'Michael', 'familyName': 'Schumacher'})
+    ralf = driver_label({'driverId': 'ralf_schumacher', 'givenName': 'Ralf', 'familyName': 'Schumacher'})
+    assert (michael, ralf) == ('M. Schumacher', 'R. Schumacher')
+    assert driver_label({'driverId': 'x'}) == 'x'

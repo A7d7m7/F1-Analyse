@@ -16,9 +16,17 @@ La pente par relais est une régression linéaire du temps sur le numéro de tou
 
 ## Télémétrie
 
-Interpolation des temps écoulés sur 500 points de distance commune, puis différence pilote − référence, ramenée à zéro au début de la zone commune. Une valeur positive signifie plus lent ; une variation négative indique un gain local. Dix zones de distance sont affichées, sans identification automatique des virages. Les meilleurs tours peuvent provenir de conditions différentes.
+Interpolation des temps écoulés sur 500 points de distance commune, puis différence pilote − référence, ramenée à zéro au début de la zone commune. Une valeur positive signifie plus lent ; une variation négative indique un gain local. Dix zones de distance égales sont affichées ; l’écart est interpolé à chaque frontière, si bien que la somme des zones est exactement l’écart total. Aucune identification automatique des virages. Les meilleurs tours peuvent provenir de conditions différentes.
 
 Le frein FastF1 est binaire ; le frein démo est une intensité synthétique en pourcentage. Le DRS FastF1 est un code brut. Les absences de télémétrie sont signalées.
+
+## Significativité de l’écart de rythme
+
+Différence des médianes des tours de rythme de deux pilotes, intervalle bootstrap percentile à 95 % (2 000 tirages, graine fixe). Au moins cinq tours par pilote. « Non distinguable » si l’intervalle contient zéro. Les tours d’un pilote ne sont pas indépendants (carburant, pneus, trafic) : l’intervalle mesure la variabilité observée, pas une cause.
+
+## Qualifications et essais
+
+Chaque tour est une tentative indépendante : classement au meilleur tour propre, écart au plus rapide en secondes, pas d’écart cumulé ni de tours de retard.
 
 ## Simulation
 

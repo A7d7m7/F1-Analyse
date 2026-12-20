@@ -172,6 +172,7 @@ def _normalise_laps(laps: pd.DataFrame, request: SessionRequest, event_name: str
         "IsPitLap",
         "IsAccurate", "TrackStatus", "Deleted", "IsPitInLap", "IsPitOutLap",
         "FastF1Generated",  # unfinished retirement laps added by FastF1
+        "Position",  # position at the end of the lap (race-like sessions)
     ]
     existing = [column for column in columns if column in frame.columns]
     return frame[existing].dropna(subset=["Driver", "LapNumber"])

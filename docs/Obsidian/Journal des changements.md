@@ -1,5 +1,37 @@
 # Journal des changements
 
+## 20 décembre 2026 — Fiabilisation et industrialisation
+
+Travail mené par Claude Code (pilotage, intégration) et Codex (audit indépendant, implémentation de `metrics.py`, `comparison.py`, `stats.py`, `plots.py`). Détails : `docs/ai/`.
+
+### Données justes
+
+- Les courses sont identifiées par **saison et manche**. Avant : en 2026, « Spanish Grand Prix (Barcelona) » chargeait la course de Madrid, et São Paulo était introuvable de 2024 à 2026 (nom accentué). Calendrier Jolpica en ligne, copie embarquée hors ligne ; saisons Jolpica 1996 → année en cours.
+- FastF1 : tous les pilotes classés sont conservés (non-partants inclus), les tours d’abandon générés par FastF1 ne comptent plus comme tours parcourus, le temps officiel (pénalités incluses) sert à l’écart final.
+- Validation des tours : doublons, numéros de tour invalides, temps négatifs ou infinis. Aucun temps total n’est affiché si un tour manque. `0:60.000` devient `1:00.000`.
+- Zones de gain télémétriques : leur somme est désormais exactement l’écart total (1,96 s affiché pour 2 s auparavant).
+- Qualifications et essais : classement au meilleur tour, sans écart cumulé ni tour de retard (négatif auparavant).
+
+### Analyse
+
+- Positions tour par tour (Jolpica, FastF1).
+- Significativité de l’écart de rythme : intervalle bootstrap à 95 %, verdict « Non distinguable » quand l’intervalle contient zéro.
+
+### Interface
+
+- Coéquipiers distinguables (tirets, symboles), marqueurs d’entrée et de sortie des stands visibles sur fond sombre, libellés en français.
+- Tours aberrants (drapeau rouge, Monaco 2024 tour 1 ≈ 2 500 s) signalés hors échelle au lieu d’écraser le graphique.
+- Indicateurs « Indisponible » sans mesure valide ; plus de flèche verte trompeuse sur les chronos.
+- Télémétrie par pilote : un échec est nommé et retenté.
+- Le panneau compte F1 ne se rafraîchit plus toutes les deux secondes en permanence.
+
+### Industrialisation
+
+- Paquet installable (`pyproject.toml`), dépendances bornées, `requests` déclaré, dépendances de développement séparées, environnement figé `requirements.lock`.
+- Intégration continue GitHub Actions (Python 3.11, 3.13, 3.14). Installation propre vérifiée sous Python 3.13.
+- Module `cache.py` : JSON uniquement, TTL long pour les saisons passées, schéma vérifié, dossiers privés.
+- Tests : 26 → 143, tous hors ligne (réseau bloqué par une fixture).
+
 ## 24 octobre 2026
 
 ### Fiabilité avant présentation

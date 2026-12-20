@@ -84,6 +84,7 @@ def test_fastf1_keeps_every_classified_driver_and_official_times(monkeypatch, tm
         'Driver': ['AAA', 'AAA', 'BBB', 'BBB'], 'Team': ['T1', 'T1', 'T2', 'T2'], 'LapNumber': [1, 2, 1, 2],
         'LapTime': pd.to_timedelta([60, 60, 59, None], unit='s'),
         'FastF1Generated': [False, False, False, True],  # BBB retired during lap 2
+        'Position': [1.0, 1.0, 2.0, None],
     })
     results = fake_results([
         ['AAA', 'T1', 1, 'Finished', 2, 120],
@@ -100,6 +101,7 @@ def test_fastf1_keeps_every_classified_driver_and_official_times(monkeypatch, tm
     assert by_driver.loc['CCC', 'OfficialLaps'] == 0
     assert bool(frame.loc[frame.Driver.eq('CCC'), 'FastF1Generated'].all())
     assert by_driver.loc['AAA', 'OfficialRaceTimeSeconds'] == 120
+    assert frame.loc[frame.Driver.eq('BBB') & frame.LapNumber.eq(1), 'Position'].item() == 2  # kept for the chart
 
 
 def test_official_race_time_accepts_totals_or_gaps():

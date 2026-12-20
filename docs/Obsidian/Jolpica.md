@@ -17,6 +17,10 @@ Lancer Streamlit, garder Jolpica, saison 2024, Monaco, Race. Comparer LEC et NOR
 - Les durées des arrêts peuvent inclure entrée, sortie et drapeau rouge. Ce n’est pas une mesure du travail des mécaniciens ni une perte nette.
 - Pneus, dégradation, télémétrie et simulation sont indisponibles dans ce mode.
 - Résultats officiels prioritaires. Écart final calculé avec les temps officiels quand disponibles. Un écart cumulé sur le même tour n’est pas un intervalle en direct.
-- Cache JSON séparé, six heures sur disque ; mémoire une heure. Adapté à l’analyse après course.
+- Course demandée par saison et manche (`/{saison}/{manche}/…`) : un nom différent selon les années ne peut plus charger la mauvaise course.
+- Calendrier lu chez Jolpica (temps au tour disponibles depuis 1996) ; copie embarquée si le réseau manque.
+- Limite HTTP 429 : deux nouvelles tentatives brèves (délai `Retry-After` plafonné à 10 s), puis message explicite.
+- Positions tour par tour affichées dans la vue générale.
+- Cache JSON séparé : 30 jours pour les saisons passées, 6 heures pour la saison en cours ; mémoire une heure. Adapté à l’analyse après course.
 
 Documentation primaire : [API Jolpica](https://github.com/jolpica/jolpica-f1/tree/main/docs), [tours](https://github.com/jolpica/jolpica-f1/blob/main/docs/endpoints/laps.md), [arrêts](https://github.com/jolpica/jolpica-f1/blob/main/docs/endpoints/pitstops.md).

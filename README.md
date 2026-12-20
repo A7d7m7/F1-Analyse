@@ -29,7 +29,11 @@ Sélection de la saison, du Grand Prix et des pilotes, puis consultation des ré
 
 ### Explorer le rythme et les écarts
 
-Graphiques interactifs des temps au tour, médiane mobile et écarts cumulés par rapport à un pilote de référence. Les tours de stands sont identifiés et les trous de chronométrage ne sont pas extrapolés.
+Graphiques interactifs des temps au tour, médiane mobile, écarts cumulés et **positions tour par tour**. Les entrées et sorties des stands sont identifiées, les trous de chronométrage ne sont pas extrapolés et un tour aberrant (drapeau rouge) ne rend plus le graphique illisible : il est signalé hors échelle.
+
+Un tableau répond à la question « **l’écart de rythme est-il réel ou du bruit ?** » : différence des médianes par rapport au pilote de référence, avec un intervalle de confiance bootstrap à 95 % et un verdict explicite (« Plus rapide », « Plus lent » ou « Non distinguable »).
+
+En qualifications et en essais, chaque tour est une tentative indépendante : le classement se fait au meilleur tour propre, sans écart cumulé ni tour de retard.
 
 ### Examiner les arrêts et les stratégies
 
@@ -52,9 +56,11 @@ Tableau de lecture en français, chronos formatés, filtre par pilote, vue techn
 | Capacité | Jolpica · mode gratuit | FastF1 · mode détaillé | Démo locale |
 |---|---|---|---|
 | Compte requis | Non | F1 TV pour les archives détaillées | Non |
+| Saisons | 1996 → année en cours | 2018 → année en cours | Indépendante du calendrier |
 | Données | Réelles | Réelles, selon disponibilité | Synthétiques |
 | Sessions dans l’application | Course | Course, qualifications, sprint, essais | Exploration de l’interface |
 | Résultats et temps au tour | Oui | Oui | Générés |
+| Positions tour par tour | Oui | Oui (course, sprint) | Non |
 | Rythme | Hors stands, sans validation SC/VSC | Filtré sur les tours propres | Filtré sur les indicateurs simulés |
 | Arrêts | Tours et durées enregistrées | Identification des tours de stands | Simulés |
 | Pneus et relais | Indisponibles | Oui | Simulés |
@@ -70,7 +76,7 @@ La démo produit les mêmes performances synthétiques quel que soit le circuit 
 
 ### Prérequis
 
-- Python **3.10 ou supérieur** et `pip` ;
+- Python **3.11 ou supérieur** (exigence de Streamlit) et `pip` ;
 - une connexion Internet pour les sources réelles ;
 - un navigateur web.
 
@@ -105,6 +111,8 @@ py -m venv .venv
 python -m pip install -r requirements.txt
 python -m streamlit run app/dashboard.py
 ```
+
+Variantes : `pip install -r requirements-dev.txt` ajoute pytest ; `pip install -e ".[dev]"` installe le paquet `f1_analysis` ; `pip install -r requirements.lock` reproduit l’environnement vérifié (Python 3.14).
 
 Ouvrir [localhost:8501](http://localhost:8501). Pour arrêter le serveur, utiliser `Ctrl+C` dans le terminal.
 
@@ -141,11 +149,19 @@ Le panneau permet aussi d’annuler la connexion ou de se déconnecter. Le dashb
 
 ## Méthodologie et limites
 
+### Identification des courses
+
+Une course est identifiée par **(saison, manche)**, jamais par son nom : les noms varient selon les sources et les années (« São Paulo » / « Sao Paulo », « Spanish Grand Prix » désignant Madrid en 2026). Le calendrier vient de Jolpica ; hors ligne, une copie embarquée prend le relais et l’interface le signale.
+
 ### Classement et écarts
 
 Les résultats officiels sont prioritaires. À défaut, l’ordre indicatif repose sur le nombre de tours parcourus puis le temps cumulé. Un pilote ayant parcouru moins de tours ne passe donc pas devant simplement parce que son temps total est plus court.
 
-Les écarts cumulés comparent **un même numéro de tour** : ils ne représentent pas un intervalle en direct. Les données manquantes interrompent les comparaisons. Dans le mode Jolpica, l’écart final utilise les temps officiels lorsqu’ils sont disponibles.
+Les écarts cumulés comparent **un même numéro de tour** : ils ne représentent pas un intervalle en direct. Les données manquantes interrompent les comparaisons et un temps total n’est jamais affiché si un tour manque. L’écart final utilise les temps officiels (pénalités incluses) lorsqu’ils sont disponibles, avec Jolpica comme avec FastF1. Les pilotes classés sans aucun tour (non-partants) restent dans le classement.
+
+### Significativité de l’écart de rythme
+
+Intervalle bootstrap percentile à 95 % de la différence des médianes (2 000 rééchantillonnages, graine fixe : résultat reproductible), à partir d’au moins cinq tours de rythme par pilote. Les tours d’un même pilote ne sont pas indépendants (carburant, pneus, trafic) : l’intervalle décrit la variabilité de ces tours, pas une cause.
 
 ### Rythme
 
@@ -167,9 +183,10 @@ Les constats du rapport sont calculés à partir des données. Aucun modèle d�
 ## Performance et cache
 
 - Cache mémoire Streamlit pour les données chargées, avec expiration après une heure.
-- Cache JSON des données préparées dans `data/cache/prepared`, valable six heures et réutilisable après redémarrage.
-- Pagination Jolpica des chronos, requêtes espacées et délais réseau bornés.
-- Télémétrie FastF1 chargée uniquement dans sa section, avec extraction et cache par pilote.
+- Cache JSON des données préparées dans `data/cache/prepared` (jamais de pickle), réutilisable après redémarrage : 30 jours pour les saisons passées, dont les données ne changent plus, 6 heures pour la saison en cours. Une entrée illisible ou d’un autre schéma est rechargée.
+- Pagination Jolpica des chronos, requêtes espacées, délais réseau bornés et nouvelle tentative brève en cas de limite (HTTP 429).
+- Dossiers de cache créés avec des droits réservés à l’utilisateur : le cache FastF1 utilise pickle.
+- Télémétrie FastF1 chargée uniquement dans sa section, avec extraction et cache par pilote : un pilote en échec est nommé et retenté, sans masquer les autres.
 - Calcul des vues uniquement lorsqu’elles sont sélectionnées.
 
 Le premier téléchargement télémétrique FastF1 peut rester long : les flux sont récupérés pour la session entière avant extraction des tours utiles. Les fichiers préparés expirés sont remplacés au prochain accès ; aucune purge globale automatique n’est implémentée.
@@ -183,22 +200,29 @@ F1-Analyse/
 ├── app/
 │   └── dashboard.py          # Interface, navigation et filtres
 ├── src/f1_analysis/
-│   ├── jolpica.py            # API gratuite, pagination et normalisation
-│   ├── data_loader.py        # Routage des sources et cache sur disque
-│   ├── metrics.py            # Préparation, classements et statistiques
+│   ├── jolpica.py            # API gratuite : calendrier, pagination, normalisation
+│   ├── data_loader.py        # Routage des sources, FastF1 et classement officiel
+│   ├── cache.py              # Cache JSON sur disque (écriture atomique, TTL)
+│   ├── metrics.py            # Validation des tours, classements, synthèses
+│   ├── stats.py              # Intervalle de confiance de l’écart de rythme
 │   ├── comparison.py         # Écarts télémétriques et simulation
 │   ├── plots.py              # Graphiques interactifs Plotly
 │   ├── report.py             # Rapport HTML autonome
 │   ├── f1_auth.py            # Connexion locale au compte F1
 │   ├── sample_data.py        # Démonstration reproductible
-│   ├── schedule.py           # Calendriers et sélection des événements
+│   ├── schedule.py           # Saisons et calendriers (Jolpica, secours hors ligne)
+│   ├── data/                 # Instantané des calendriers 1996-2026
 │   └── config.py             # Paramètres et palettes
+├── scripts/update_calendar.py # Régénère l’instantané des calendriers
 ├── tests/                    # Tests de calculs, intégration simulée et interface
 ├── docs/
 │   ├── Obsidian/             # Méthodes, architecture et journal des évolutions
+│   ├── ai/                   # Audits, backlog, état courant et passation
 │   └── Guide-presentation.md # Présentation du projet et questions fréquentes
+├── .github/workflows/ci.yml  # Tests sur Python 3.11, 3.13 et 3.14
 ├── .streamlit/config.toml    # Thème de l’application
-└── requirements.txt          # Dépendances Python
+├── pyproject.toml            # Paquet, dépendances bornées, pytest
+└── requirements*.txt / .lock # Exécution, développement, environnement figé
 ```
 
 La logique de calcul est séparée de l’interface pour pouvoir tester les méthodes sans lancer de serveur web.
@@ -213,15 +237,18 @@ python -m pytest
 
 La suite couvre notamment :
 
-- les abandons, les tours de retard et les données de chronométrage manquantes ;
+- les abandons, les non-partants, les tours générés par FastF1, les pénalités et les données de chronométrage manquantes ou corrompues (doublons, valeurs négatives ou infinies) ;
+- la résolution des courses par manche, les calendriers et les noms accentués ;
 - le filtrage du rythme et le comptage des arrêts ;
 - la pagination Jolpica et la gestion des limites de requêtes ;
 - la réutilisation, l’expiration et la corruption du cache ;
-- l’alignement télémétrique et les scénarios de simulation ;
+- l’alignement télémétrique, la conservation de l’écart total par zones et les scénarios de simulation ;
+- l’intervalle de confiance de l’écart de rythme ;
+- les styles des graphiques (coéquipiers distinguables, marqueurs d’arrêt) ;
 - les exports HTML et les vues Streamlit avec `AppTest` ;
 - le parcours local de connexion F1, sans identifiants réels.
 
-Les tests automatisés fonctionnent hors ligne avec des données générées ou des réponses simulées. Ils ne garantissent pas la disponibilité des API ni la validité d’un abonnement F1 TV. La connexion réelle reste à effectuer par le propriétaire du compte.
+Les 143 tests fonctionnent **hors ligne** : une fixture bloque le réseau et isole le cache. L’intégration continue les exécute sur Python 3.11, 3.13 et 3.14. Ils ne garantissent pas la disponibilité des API ni la validité d’un abonnement F1 TV. La connexion réelle reste à effectuer par le propriétaire du compte.
 
 ## Compétences mises en pratique
 
@@ -238,10 +265,9 @@ Les tests automatisés fonctionnent hors ligne avec des données générées ou 
 
 Ces éléments sont des améliorations envisagées, pas des fonctionnalités disponibles :
 
-- enrichir la validation sur plusieurs courses et types d’interruptions ;
-- améliorer la comparaison des rythmes selon le carburant et le trafic ;
-- construire un modèle de stratégie par gomme avec hypothèses calibrées ;
-- ajouter une intégration continue pour les tests ;
+- comparer les rythmes à conditions comparables (gomme, âge du pneu, phase de course) avec FastF1 ;
+- détecter les undercuts et overcuts à partir des positions et des tours d’arrêt ;
+- construire un modèle de stratégie par gomme avec hypothèses calibrées et erreur mesurée ;
 - publier une démonstration accessible en ligne avec des données adaptées au partage public.
 
 ## Documentation et contributions

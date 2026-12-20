@@ -1,19 +1,27 @@
 # État courant — 2026-12-20
 
-**Branche d'intégration** : `fix/calendar-by-round` (worktree temporaire), destinée à être fusionnée dans `main` en local. Rien n'est poussé.
+**Branche** : `main` (fusion locale en avance rapide de `fix/calendar-by-round`). **Rien n'est poussé.**
 
 ## Terminé
-B1 → B21 (voir [BACKLOG.md](BACKLOG.md)). Tests : **149 passés, 0 avertissement**, ~6 s, hors ligne.
+B1 → B21 et FR-a → FR-d (voir [BACKLOG.md](BACKLOG.md), [REVIEW_LOG.md](REVIEW_LOG.md)).
+Tests : **149 passés, 0 avertissement**, ~6 s, hors ligne (base : 26 tests, 15 avertissements).
+Installation propre vérifiée sous Python 3.13 ; application vérifiée dans un navigateur (Jolpica réel, Monaco 2024).
 
-## En cours
-- Revue finale contradictoire par Codex de l'ensemble `main..fix/calendar-by-round`.
+## Mesures (même jeu : Jolpica Monaco 2024, 1 237 tours)
 
-## Reste / reporté
-- CX-13 (performance télémétrie FastF1) et pistes de [ROADMAP.md](../ROADMAP.md) : demandent un compte F1 TV pour être mesurées.
-- CI : définie, non exécutée (pas de push sans accord du propriétaire).
+| Mesure | Avant | Après |
+|---|---|---|
+| `prepare_laps` | 8,5 ms | 11,8 ms (validation ajoutée) |
+| `race_summary` | 20,2 ms | 24,6 ms |
+| `cumulative_gap` | 20,1 ms | 24,0 ms |
+| `pace_difference` (nouveau, 2 000 tirages) | — | 16,6 ms |
+| Rendu AppTest démo : 1er run / Rythme | 363 / 127 ms | 382 / 156 ms |
 
-## Décisions
-[TECHNICAL_DECISIONS.md](../TECHNICAL_DECISIONS.md) (TD-1 à TD-4) et arbitrages dans [BACKLOG.md](BACKLOG.md).
+## Non fait / limites
+- **Revue finale contradictoire Codex interrompue** (crédits épuisés) : à relancer (`docs/ai/HANDOFF.md`).
+- Mode FastF1 non testé avec un vrai compte F1 TV (tests sur doubles uniquement) ; CX-13 non mesuré.
+- CI définie mais jamais exécutée (pas de push).
+- Quota horaire Jolpica atteint pendant les vérifications : chargement 2026 manche 2 non revérifié en ligne après la dernière modification.
 
 ## Prochaine action concrète
-Traiter les constats confirmés de la revue finale, relancer les tests, fusionner dans `main`.
+Relancer une revue Codex de `3e2226f..main` quand les crédits seront disponibles, puis pousser après accord du propriétaire.

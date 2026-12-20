@@ -37,12 +37,25 @@ def test_pagination_counts_timings_not_laps(monkeypatch):
     assert offsets==[0,2]
 
 
-def test_429_is_actionable():
+def test_429_is_actionable(monkeypatch):
+    waits=[]
+    monkeypatch.setattr('f1_analysis.jolpica.time.sleep',waits.append)
     class Client:
         def get(self,*args,**kwargs):
-            return SimpleNamespace(status_code=429)
+            return SimpleNamespace(status_code=429,headers={'Retry-After':'120'})
     with pytest.raises(RuntimeError,match='Limite Jolpica'):
         _pages(Client(),'2024',None)
+    assert waits==[10.0,10.0]  # bounded retries, Retry-After capped
+
+
+def test_transient_429_is_retried(monkeypatch):
+    monkeypatch.setattr('f1_analysis.jolpica.time.sleep',lambda _:None)
+    answers=[SimpleNamespace(status_code=429,headers={}),
+             SimpleNamespace(status_code=200,raise_for_status=lambda:None,json=lambda:{'MRData':{'total':'1','RaceTable':{'Races':[{'round':'1'}]}}})]
+    class Client:
+        def get(self,*args,**kwargs):
+            return answers.pop(0)
+    assert _pages(Client(),'2024',None)==[{'round':'1'}]
 
 
 def test_jolpica_report_has_capability_limits():
@@ -68,3 +81,69 @@ def test_jolpica_sections_offline(monkeypatch):
     app.button(key='report').click().run()
     assert not app.exception
     st.cache_data.clear()
+
+
+class RecordingClient:
+    """Minimal fake of requests.Session answering Ergast-shaped payloads."""
+
+    def __init__(self, payloads):
+        self.payloads, self.urls = payloads, []
+        self.headers = {}
+
+    def get(self, url, params, timeout):
+        self.urls.append(url)
+        route = url.split('/f1/')[1].strip('/')
+        races = self.payloads.get(route, [])
+        field = {'results': 'Results', 'laps': 'Laps', 'pitstops': 'PitStops'}[route.rsplit('/', 1)[-1]]
+        items = [item for race in races for item in race.get(field, [])]
+        total = sum(len(lap['Timings']) for lap in items) if field == 'Laps' else len(items)
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None,
+                               json=lambda: {'MRData': {'total': str(total), 'RaceTable': {'Races': races}}})
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def race_payloads(with_laps=True):
+    result = dict(Driver={'driverId': 'a', 'code': 'AAA'}, Constructor={'name': 'Ferrari'}, position='1', laps='2', status='Finished', Time={'millis': '150000'})
+    laps = [{'number': str(i), 'Timings': [{'driverId': 'a', 'time': '1:15.000', 'position': '1'}]} for i in (1, 2)]
+    return {
+        '2026/7/results': [{'raceName': 'Barcelona Grand Prix', 'Results': [result]}],
+        '2026/7/laps': [{'Laps': laps}] if with_laps else [],
+        '2026/7/pitstops': [{'PitStops': []}],
+    }
+
+
+def test_round_is_used_directly_and_cached(monkeypatch):
+    from f1_analysis.data_loader import SessionRequest
+    import f1_analysis.jolpica as jolpica
+    monkeypatch.setattr(jolpica.time, 'sleep', lambda _: None)
+    client = RecordingClient(race_payloads())
+    monkeypatch.setattr(jolpica, '_session', lambda: client)
+    request = SessionRequest(2026, 'Barcelona Grand Prix', 'Race', round=7)
+    frame, _, metadata = jolpica.load_jolpica_dataset(request)
+    assert all('/2026/7/' in url for url in client.urls)  # no name lookup, no wrong race
+    assert metadata['round'] == 7 and metadata['event'] == 'Barcelona Grand Prix'
+    assert len(frame) == 2
+    calls = len(client.urls)
+    jolpica.load_jolpica_dataset(request)
+    assert len(client.urls) == calls  # served from the disk cache
+
+
+def test_missing_lap_timings_are_reported_not_invented(monkeypatch):
+    from f1_analysis.data_loader import SessionRequest
+    import f1_analysis.jolpica as jolpica
+    monkeypatch.setattr(jolpica.time, 'sleep', lambda _: None)
+    monkeypatch.setattr(jolpica, '_session', lambda: RecordingClient(race_payloads(with_laps=False)))
+    with pytest.raises(ValueError, match='Temps au tour'):
+        jolpica.load_jolpica_dataset(SessionRequest(2026, 'Barcelona Grand Prix', 'Race', round=7))
+
+
+def test_seasons_without_lap_times_are_refused_early():
+    from f1_analysis.data_loader import SessionRequest
+    import f1_analysis.jolpica as jolpica
+    with pytest.raises(ValueError, match='1996'):
+        jolpica.load_jolpica_dataset(SessionRequest(1990, 'Monaco Grand Prix', 'Race', round=4))

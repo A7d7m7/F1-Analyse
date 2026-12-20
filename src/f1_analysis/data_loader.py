@@ -1,18 +1,19 @@
+"""Load lap data from FastF1, Jolpica or the synthetic demo."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from hashlib import sha256
-from io import StringIO
-import json
-import os
-from pathlib import Path
-import tempfile
-import time
+import logging
+from typing import Any
 
 import pandas as pd
 
-from f1_analysis.config import CACHE_DIR, SESSION_LABELS
-from f1_analysis.sample_data import load_demo_dataset, build_demo_telemetry
+from f1_analysis import cache, config
+from f1_analysis.config import SESSION_LABELS
+from f1_analysis.sample_data import build_demo_telemetry, load_demo_dataset
+
+logger = logging.getLogger(__name__)
+
+TELEMETRY_COLUMNS = ["Driver", "LapNumber", "Distance", "ElapsedSeconds", "Speed", "Throttle", "Brake", "RPM", "nGear", "DRS"]
 
 
 @dataclass(frozen=True)
@@ -20,16 +21,29 @@ class SessionRequest:
     season: int
     event: str
     session_label: str
+    round: int | None = None  # Stable identifier; names change between sources and years.
 
     @property
     def fastf1_session_code(self) -> str:
         return SESSION_LABELS.get(self.session_label, self.session_label)
 
+    @property
+    def event_key(self) -> int | str:
+        return self.round if self.round is not None else self.event
+
+
+def empty_telemetry() -> pd.DataFrame:
+    return pd.DataFrame(columns=TELEMETRY_COLUMNS)
+
+
+def _cache_key(request: SessionRequest, kind: str) -> tuple[object, ...]:
+    return ("fastf1", request.season, request.event_key, request.fastf1_session_code, kind)
+
 
 def load_dataset(
     source: str,
     request: SessionRequest | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, object]]:
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
     if source == "Jolpica":
         if request is None:
             raise ValueError("Une session est nécessaire pour Jolpica.")
@@ -48,10 +62,11 @@ def load_dataset(
     return load_fastf1_dataset(request)
 
 
-def load_fastf1_dataset(request: SessionRequest) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, object]]:
-    cached = _read_prepared(request, "laps")
+def load_fastf1_dataset(request: SessionRequest) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, Any]]:
+    key = _cache_key(request, "laps")
+    cached = cache.read_frame(key, cache.ttl_for_season(request.season))
     if cached is not None:
-        return cached[0], _empty_telemetry(), cached[1]
+        return cached[0], empty_telemetry(), cached[1]
     session = _load_session(request, telemetry=False)
 
     laps = _normalise_laps(session.laps, request, session.event.get("EventName", request.event))
@@ -64,12 +79,13 @@ def load_fastf1_dataset(request: SessionRequest) -> tuple[pd.DataFrame, pd.DataF
     metadata = {
         "source": "FastF1",
         "season": request.season,
+        "round": request.round,
         "event": session.event.get("EventName", request.event),
         "session": request.session_label,
         "drivers": sorted(laps["Driver"].dropna().unique().tolist()),
     }
-    _write_prepared(request, "laps", laps, metadata)
-    return laps, _empty_telemetry(), metadata
+    cache.write_frame(key, laps, metadata)
+    return laps, empty_telemetry(), metadata
 
 
 def _normalise_laps(laps: pd.DataFrame, request: SessionRequest, event_name: str) -> pd.DataFrame:
@@ -112,7 +128,7 @@ def _normalise_laps(laps: pd.DataFrame, request: SessionRequest, event_name: str
     return frame[existing].dropna(subset=["Driver", "LapNumber"])
 
 
-def _load_fastest_lap_telemetry(session: object, laps: pd.DataFrame) -> pd.DataFrame:
+def _load_fastest_lap_telemetry(session: Any, laps: pd.DataFrame) -> pd.DataFrame:
     telemetry_frames: list[pd.DataFrame] = []
     for driver in sorted(laps["Driver"].dropna().unique()):
         try:
@@ -138,13 +154,12 @@ def _load_fastest_lap_telemetry(session: object, laps: pd.DataFrame) -> pd.DataF
                     ]
                 ]
             )
-        except Exception:
+        except Exception as exc:  # FastF1 raises many types for missing data.
+            logger.warning("Télémétrie indisponible pour %s : %s", driver, exc)
             continue
 
     if not telemetry_frames:
-        return pd.DataFrame(
-            columns=["Driver", "LapNumber", "Distance", "Speed", "Throttle", "Brake", "RPM", "nGear", "DRS"]
-        )
+        return empty_telemetry()
     return pd.concat(telemetry_frames, ignore_index=True)
 
 
@@ -156,56 +171,14 @@ def _timedelta_seconds(series: pd.Series | None) -> pd.Series:
     return pd.to_timedelta(series, errors="coerce").dt.total_seconds()
 
 
-TELEMETRY_COLUMNS = ["Driver", "LapNumber", "Distance", "ElapsedSeconds", "Speed", "Throttle", "Brake", "RPM", "nGear", "DRS"]
-PREPARED_CACHE_VERSION = "v2"
-PREPARED_CACHE_TTL = 6 * 3600
-
-
-def _empty_telemetry():
-    return pd.DataFrame(columns=TELEMETRY_COLUMNS)
-
-
-def _cache_path(request, kind):
-    key = sha256(json.dumps([PREPARED_CACHE_VERSION, request.season, request.event, request.fastf1_session_code, kind]).encode()).hexdigest()
-    return CACHE_DIR / "prepared" / f"{key}.json"
-
-
-def _read_prepared(request, kind):
-    path = _cache_path(request, kind)
-    try:
-        if time.time() - path.stat().st_mtime > PREPARED_CACHE_TTL:
-            return None
-        payload = json.loads(path.read_text())
-        return pd.read_json(StringIO(payload["frame"]), orient="table"), payload["metadata"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def _write_prepared(request, kind, frame, metadata):
-    path = _cache_path(request, kind)
-    temporary = None
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, suffix=".tmp", delete=False) as handle:
-            temporary = Path(handle.name)
-            json.dump({"frame": frame.to_json(orient="table", index=False), "metadata": metadata}, handle)
-        os.replace(temporary, path)
-    except OSError:
-        # Cache persistence must never prevent displaying successfully loaded data.
-        pass
-    finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
-
-
-def _load_session(request, telemetry):
+def _load_session(request: SessionRequest, telemetry: bool) -> Any:
     try:
         import fastf1
     except ImportError as exc:
         raise RuntimeError("FastF1 non installé : installe les dépendances ou utilise la démo.") from exc
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    fastf1.Cache.enable_cache(str(CACHE_DIR))
-    session = fastf1.get_session(request.season, request.event, request.fastf1_session_code)
+    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    fastf1.Cache.enable_cache(str(config.CACHE_DIR))
+    session = fastf1.get_session(request.season, request.event_key, request.fastf1_session_code)
     session.load(laps=True, telemetry=telemetry, weather=False, messages=True)
     return session
 
@@ -214,13 +187,13 @@ def load_telemetry(source: str, request: SessionRequest, drivers: tuple[str, ...
     """Load telemetry on demand; persist successful results separately per driver."""
     drivers = tuple(sorted(set(drivers)))
     if not drivers or source == "Jolpica":
-        return _empty_telemetry()
+        return empty_telemetry()
     if source == "Demo locale":
         frame = build_demo_telemetry()
         return frame[frame.Driver.isin(drivers)]
     frames, missing = [], []
     for driver in drivers:
-        cached = _read_prepared(request, f"telemetry:{driver}")
+        cached = cache.read_frame(_cache_key(request, f"telemetry:{driver}"), cache.ttl_for_season(request.season))
         if cached is None:
             missing.append(driver)
         else:
@@ -234,6 +207,6 @@ def load_telemetry(source: str, request: SessionRequest, drivers: tuple[str, ...
         for driver in missing:
             frame = loaded[loaded.Driver.eq(driver)].copy()
             if not frame.empty:
-                _write_prepared(request, f"telemetry:{driver}", frame, {})
+                cache.write_frame(_cache_key(request, f"telemetry:{driver}"), frame, {})
                 frames.append(frame)
-    return pd.concat(frames, ignore_index=True) if frames else _empty_telemetry()
+    return pd.concat(frames, ignore_index=True) if frames else empty_telemetry()

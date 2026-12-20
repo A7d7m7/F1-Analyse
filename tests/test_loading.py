@@ -1,12 +1,13 @@
 from types import SimpleNamespace
 import time
 import pandas as pd
+from f1_analysis import cache
 from f1_analysis import data_loader as loader
 
 
 def setup_cache(monkeypatch, tmp_path):
-    monkeypatch.setattr(loader, 'CACHE_DIR', tmp_path)
-    return loader.SessionRequest(2024, 'Monaco Grand Prix', 'Race')
+    # The autouse fixture in conftest.py already isolates config.CACHE_DIR.
+    return loader.SessionRequest(2024, 'Monaco Grand Prix', 'Race', round=8)
 
 
 def test_initial_load_excludes_telemetry_and_reuses_disk(monkeypatch, tmp_path):
@@ -46,14 +47,15 @@ def test_telemetry_cache_reused_per_driver(monkeypatch, tmp_path):
 def test_expired_corrupt_and_empty_cache(monkeypatch, tmp_path):
     request = setup_cache(monkeypatch, tmp_path)
     assert loader.load_telemetry('FastF1', request, ()).empty
-    path = loader._cache_path(request, 'laps')
+    key = loader._cache_key(request, 'laps')
+    path = cache.cache_path(*key)
     path.parent.mkdir(parents=True)
     path.write_text('invalid json')
-    assert loader._read_prepared(request, 'laps') is None
-    loader._write_prepared(request, 'laps', pd.DataFrame({'Driver': ['VER']}), {})
-    assert loader._read_prepared(request, 'laps') is not None
-    monkeypatch.setattr(loader.time, 'time', lambda: path.stat().st_mtime + loader.PREPARED_CACHE_TTL + 1)
-    assert loader._read_prepared(request, 'laps') is None
+    assert cache.read_frame(key, 60) is None
+    cache.write_frame(key, pd.DataFrame({'Driver': ['VER']}), {})
+    assert cache.read_frame(key, 60) is not None
+    monkeypatch.setattr(cache.time, 'time', lambda: path.stat().st_mtime + 61)
+    assert cache.read_frame(key, 60) is None
 
 
 def test_session_flags_disable_weather_and_enable_messages(monkeypatch, tmp_path):
@@ -62,5 +64,8 @@ def test_session_flags_disable_weather_and_enable_messages(monkeypatch, tmp_path
     flags = []
     fake = SimpleNamespace(Cache=SimpleNamespace(enable_cache=lambda path: None), get_session=lambda *args: SimpleNamespace(load=lambda **kwargs: flags.append(kwargs)))
     monkeypatch.setitem(sys.modules, 'fastf1', fake)
+    calls = []
+    fake.get_session = lambda *args: calls.append(args) or SimpleNamespace(load=lambda **kwargs: flags.append(kwargs))
     loader._load_session(request, telemetry=False)
     assert flags == [dict(laps=True, telemetry=False, weather=False, messages=True)]
+    assert calls == [(2024, 8, 'R')]  # FastF1 is addressed by round, not by a name that may differ

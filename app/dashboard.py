@@ -27,7 +27,7 @@ from f1_analysis.plots import (
     plot_strategy,
     plot_telemetry,
 )
-from f1_analysis.schedule import available_seasons, event_options_for_season, format_event_option
+from f1_analysis.schedule import available_seasons, event_options_for_season, format_event_option, load_calendar
 
 
 st.set_page_config(
@@ -68,22 +68,22 @@ st.markdown(
 
 
 @st.cache_data(show_spinner=False, max_entries=12, ttl=3600)
-def cached_dataset(source: str, season: int, event: str, session_label: str):
-    request = SessionRequest(season=season, event=event, session_label=session_label)
+def cached_dataset(source: str, season: int, event: str, session_label: str, round_number: int | None):
+    request = SessionRequest(season=season, event=event, session_label=session_label, round=round_number)
     return load_dataset(source, request)
 
 
 @st.cache_data(show_spinner=False, max_entries=24, ttl=3600)
-def cached_telemetry(source: str, season: int, event: str, session_label: str, drivers: tuple[str, ...]):
-    frame = load_telemetry(source, SessionRequest(season, event, session_label), drivers)
+def cached_telemetry(source: str, season: int, event: str, session_label: str, round_number: int | None, drivers: tuple[str, ...]):
+    frame = load_telemetry(source, SessionRequest(season, event, session_label, round_number), drivers)
     if frame.empty:
         raise ValueError("Aucune télémétrie disponible. Tu peux réessayer en rouvrant cette section.")
     return frame
 
 
-@st.cache_data(show_spinner=False, max_entries=12)
-def cached_event_options(season: int):
-    return event_options_for_season(season)
+@st.cache_data(show_spinner=False, max_entries=40, ttl=12 * 3600)
+def cached_calendar(season: int):
+    return load_calendar(season)
 
 
 @st.cache_resource
@@ -95,7 +95,6 @@ def select_fastf1():
     st.session_state["data_source"] = "FastF1"
 
 
-@st.fragment(run_every="2s")
 def f1_account_panel():
     login = f1_login()
     st.subheader("Compte F1 TV")
@@ -129,6 +128,20 @@ def f1_account_panel():
             st.rerun()
 
 
+def poll_pending_login():
+    """Refresh only while a login is pending, then hand back to a full rerun."""
+    if not f1_login().running():
+        st.rerun()
+    f1_account_panel()
+
+
+def render_account_panel():
+    if f1_login().running():
+        st.fragment(poll_pending_login, run_every="2s")()
+    else:
+        f1_account_panel()
+
+
 def metric_card(label: str, value: object, delta: object | None = None) -> None:
     st.metric(label=label, value=value, delta=delta)
 
@@ -138,15 +151,18 @@ with st.sidebar:
     source = st.radio("Source", ["Jolpica", "Demo locale", "FastF1"], horizontal=False, key="data_source")
 
     with st.expander("Connexion au compte F1", expanded=source == "FastF1"):
-        f1_account_panel()
+        render_account_panel()
 
-    season_options = available_seasons()
+    season_options = available_seasons(source)
     season_index = season_options.index(DEFAULT_SEASON) if DEFAULT_SEASON in season_options else 0
     season = st.selectbox("Saison", season_options, index=season_index)
 
-    event_options = cached_event_options(int(season))
+    if source == "Demo locale":
+        event_options, calendar_online = event_options_for_season(int(season)), False
+    else:
+        event_options, calendar_online = cached_calendar(int(season))
     if not event_options:
-        st.error("Aucun Grand Prix disponible pour cette saison.")
+        st.error("Aucun Grand Prix publié pour cette saison.")
         st.stop()
 
     default_event_index = next(
@@ -165,8 +181,10 @@ with st.sidebar:
     session_label = st.selectbox("Session", ["Race"] if source == "Jolpica" else list(SESSION_LABELS.keys()), index=0)
 
     st.divider()
-    st.caption(f"Circuit selectionne : {selected_event['location']} - {selected_event['country']}")
-    st.caption("Jolpica : gratuit, courses uniquement. Données conservées six heures en cache. FastF1 : connexion F1 TV nécessaire pour les archives.")
+    st.caption(f"Circuit sélectionné : {selected_event['location']} – {selected_event['country']}")
+    if source != "Demo locale" and not calendar_online:
+        st.caption("Calendrier hors ligne : copie embarquée, possiblement moins à jour.")
+    st.caption("Jolpica : gratuit, courses uniquement, temps au tour depuis 1996. FastF1 : connexion F1 TV nécessaire pour les archives.")
 
 
 if source == "FastF1" and not f1_login().connected():
@@ -175,27 +193,27 @@ if source == "FastF1" and not f1_login().connected():
 
 try:
     with st.spinner("Chargement des temps, pneus et résultats — sans télémétrie…"):
-        laps, telemetry, metadata = cached_dataset(source, int(season), event.strip(), session_label)
+        laps, telemetry, metadata = cached_dataset(source, int(season), event.strip(), session_label, int(selected_event["round"]))
 except Exception as exc:
     st.error(str(exc))
-    st.info("Bascule sur 'Demo locale' pour explorer le dashboard sans dependances FastF1.")
+    st.info("Bascule sur « Demo locale » pour explorer le tableau de bord sans connexion.")
     st.stop()
 
 laps = prepare_laps(laps)
 drivers = driver_options(laps)
 
 if not drivers:
-    st.warning("Aucun pilote disponible dans les donnees chargees.")
+    st.warning("Aucun pilote disponible dans les données chargées.")
     st.stop()
 
 default_selection = drivers[:2] if len(drivers) >= 2 else drivers
 selected_drivers = st.sidebar.multiselect("Pilotes", drivers, default=default_selection)
 if not selected_drivers:
-    st.warning("Selectionne au moins un pilote.")
+    st.warning("Sélectionne au moins un pilote.")
     st.stop()
 
 reference_driver = st.sidebar.selectbox(
-    "Reference ecart",
+    "Référence des écarts",
     selected_drivers,
     index=0,
 )
@@ -223,7 +241,7 @@ with kpi_2:
 with kpi_3:
     metric_card(("Médiane hors stands · min:s" if source == "Jolpica" else "Rythme médian propre · min:s"), median_best["Driver"], median_best["MedianPace"])
 with kpi_4:
-    metric_card("Pit stops selection", total_pit_stops)
+    metric_card("Arrêts de la sélection", total_pit_stops)
 
 if source == "Demo locale":
     st.info("Démonstration synthétique : le circuit et la session choisis ne modifient pas les performances générées. Les tours 30 à 32 illustrent une Safety Car.")
@@ -239,11 +257,11 @@ section = st.radio("Analyse", ["Vue générale", "Rythme", "Stratégie", "Télé
 if section == "Vue générale":
     left, right = st.columns([1.1, 0.9])
     with left:
-        st.markdown("<div class='section-title'>Ecart cumule en course</div>", unsafe_allow_html=True)
+        st.markdown("<div class='section-title'>Écart cumulé en course</div>", unsafe_allow_html=True)
         st.plotly_chart(plot_cumulative_gap(laps, selected_drivers, reference_driver), width="stretch")
         st.caption("Écart au même numéro de tour : ce graphique ne représente pas un intervalle en direct. Aucune extrapolation après un abandon ; une donnée manquante interrompt la série.")
     with right:
-        st.markdown("<div class='section-title'>Synthese pilotes</div>", unsafe_allow_html=True)
+        st.markdown("<div class='section-title'>Synthèse pilotes</div>", unsafe_allow_html=True)
         display_cols = [
             "Driver",
             "Team",
@@ -266,7 +284,7 @@ if section == "Rythme":
     st.caption("Temps bruts : croix sur le tour d’arrêt et le tour suivant. Rythme Jolpica hors stands, sans filtrage SC/VSC ; les autres sources utilisent les tours propres.")
     left, right = st.columns(2)
     with left:
-        st.markdown("<div class='section-title'>Rythme median mobile</div>", unsafe_allow_html=True)
+        st.markdown("<div class='section-title'>Rythme médian mobile</div>", unsafe_allow_html=True)
         st.plotly_chart(plot_rolling_pace(laps, selected_drivers), width="stretch")
     with right:
         st.markdown("<div class='section-title'>Distribution par secteur</div>", unsafe_allow_html=True)
@@ -283,10 +301,10 @@ if section == "Stratégie" and source == "Jolpica":
     st.info("Gommes, âge des pneus et dégradation indisponibles. Aucun relais pneus n’est reconstitué.")
 
 if section == "Stratégie" and source != "Jolpica":
-    st.markdown("<div class='section-title'>Strategie pneus</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>Stratégie pneus</div>", unsafe_allow_html=True)
     st.plotly_chart(plot_strategy(laps, selected_drivers), width="stretch")
     st.caption("Pente en secondes par tour : variation observée, influencée par le carburant et le trafic. Moins de quatre tours propres : estimation indisponible.")
-    st.markdown("<div class='section-title'>Relais et degradation</div>", unsafe_allow_html=True)
+    st.markdown("<div class='section-title'>Relais et dégradation</div>", unsafe_allow_html=True)
     st.dataframe(
         stint_summary(laps).query("Driver in @selected_drivers"),
         hide_index=True,
@@ -300,17 +318,17 @@ if section == "Télémétrie" and source != "Jolpica":
     st.caption("La télémétrie se charge à la demande. FastF1 télécharge les flux de la session au premier accès ; seuls les meilleurs tours des pilotes sélectionnés sont extraits et conservés.")
     try:
         with st.spinner("Chargement de la télémétrie des pilotes sélectionnés…"):
-            telemetry = cached_telemetry(source, int(season), event.strip(), session_label, tuple(sorted(selected_drivers)))
+            telemetry = cached_telemetry(source, int(season), event.strip(), session_label, int(selected_event["round"]), tuple(sorted(selected_drivers)))
     except Exception as exc:
         st.warning(f"Télémétrie indisponible : {exc}")
         telemetry = pd.DataFrame()
     if telemetry.empty:
-        st.warning("Aucune telemetrie disponible pour cette session.")
+        st.warning("Aucune télémétrie disponible pour cette session.")
     else:
         metric = st.selectbox("Signal", ["Speed", "Throttle", "Brake", "RPM", "nGear", "DRS"])
         available_telemetry_drivers = sorted(set(selected_drivers) & set(telemetry["Driver"].unique()))
         if not available_telemetry_drivers:
-            st.warning("Aucun des pilotes selectionnes n'a de telemetrie chargee.")
+            st.warning("Aucun des pilotes sélectionnés n’a de télémétrie chargée.")
         else:
             st.plotly_chart(plot_telemetry(telemetry, available_telemetry_drivers, metric), width="stretch")
             st.caption("Meilleur tour rapide disponible de chaque pilote, potentiellement à des moments différents. Frein réel : signal binaire ; frein démo : intensité synthétique en %. DRS : code brut FastF1.")
@@ -373,7 +391,7 @@ if section == "Données et rapport":
         st.caption("Les durées absentes sont indiquées par un tiret. Le rythme Jolpica n’est pas filtré des Safety Cars.")
     csv = filtered_laps.to_csv(index=False).encode("utf-8")
     st.download_button(
-        "Telecharger les tours en CSV",
+        "Télécharger les tours en CSV",
         data=csv,
         file_name="f1_laps_analysis.csv",
         mime="text/csv",

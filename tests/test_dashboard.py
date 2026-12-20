@@ -41,17 +41,31 @@ def test_kpis_say_unavailable_without_valid_measurement(monkeypatch):
 
 def test_partial_telemetry_failure_names_missing_driver(monkeypatch):
     from f1_analysis.sample_data import build_demo_telemetry
+    calls = []
 
     def flaky(source, request, drivers):
-        if drivers == ('LEC',):
-            raise RuntimeError('timeout')
+        calls.append(drivers)
         frame = build_demo_telemetry()
-        return frame[frame.Driver.isin(drivers)]
+        return frame[frame.Driver.isin(drivers) & frame.Driver.ne('LEC')]  # LEC fails
 
     app = _app(monkeypatch, telemetry_loader=flaky)
     app.radio(key='analysis_section').set_value('Télémétrie').run()
     assert not app.exception
     assert any('LEC' in warning.value for warning in app.warning)
+    assert calls == [('HAM', 'LEC')]  # one batched load, not one per driver
+    app.run()
+    assert len(calls) == 2  # a partial result is not cached: the next run retries
+
+
+def test_non_starter_as_reference_does_not_crash(monkeypatch):
+    import sys
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_jolpica import sample  # AAA finished, BBB did not start
+    app = _app(monkeypatch, frame=sample())
+    app.sidebar.multiselect[0].set_value(['AAA', 'BBB']).run()
+    app.sidebar.selectbox[-1].set_value('BBB').run()
+    assert not app.exception
+    assert any('aucun temps au tour pour BBB' in info.value for info in app.info)
 
 
 def test_qualifying_has_no_race_progress_views(monkeypatch):

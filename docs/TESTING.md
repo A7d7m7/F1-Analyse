@@ -1,7 +1,7 @@
 # Tests
 
 ```bash
-python -m pytest            # 143 tests, ~6 s, hors ligne
+python -m pytest            # 149 tests, ~6 s, hors ligne
 ```
 
 - `tests/conftest.py` : fixture automatique qui **bloque le réseau** (`requests.Session.get`) et redirige `config.CACHE_DIR` vers un dossier temporaire. Aucun test ne lit le cache réel ni n'appelle une API.

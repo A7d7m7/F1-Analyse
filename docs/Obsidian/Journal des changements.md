@@ -30,7 +30,7 @@ Travail mené par Claude Code (pilotage, intégration) et Codex (audit indépend
 - Paquet installable (`pyproject.toml`), dépendances bornées, `requests` déclaré, dépendances de développement séparées, environnement figé `requirements.lock`.
 - Intégration continue GitHub Actions (Python 3.11, 3.13, 3.14). Installation propre vérifiée sous Python 3.13.
 - Module `cache.py` : JSON uniquement, TTL long pour les saisons passées, schéma vérifié, dossiers privés.
-- Tests : 26 → 143, tous hors ligne (réseau bloqué par une fixture).
+- Tests : 26 → 149, tous hors ligne (réseau bloqué par une fixture).
 
 ## 24 octobre 2026
 

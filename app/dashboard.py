@@ -15,7 +15,7 @@ if str(SRC_DIR) not in sys.path:
 
 from f1_analysis.f1_auth import F1Login
 from f1_analysis.comparison import telemetry_delta, gain_zones, simulate_strategy
-from f1_analysis.report import build_report
+from f1_analysis.report import STINT_COLUMNS, build_report
 from f1_analysis.config import DEFAULT_EVENT, DEFAULT_SEASON, RACE_LIKE_SESSIONS, SESSION_LABELS
 from f1_analysis.data_loader import SessionRequest, load_dataset, load_telemetry
 from f1_analysis.metrics import driver_options, prepare_laps, stint_summary, summarise
@@ -75,23 +75,33 @@ def cached_dataset(source: str, season: int, event: str, session_label: str, rou
     return load_dataset(source, request)
 
 
-@st.cache_data(show_spinner=False, max_entries=40, ttl=3600)
-def cached_driver_telemetry(source: str, season: int, event: str, session_label: str, round_number: int | None, driver: str):
-    """One driver per cache entry: a failure is raised, hence never cached, and retried next time."""
-    frame = load_telemetry(source, SessionRequest(season, event, session_label, round_number), (driver,))
-    if frame.empty:
-        raise ValueError(f"aucune télémétrie pour {driver}")
+class PartialTelemetry(Exception):
+    """Raised, hence never cached by Streamlit, when some drivers are missing."""
+
+    def __init__(self, frame: pd.DataFrame, missing: list[str]):
+        super().__init__(", ".join(missing))
+        self.frame, self.missing = frame, missing
+
+
+@st.cache_data(show_spinner=False, max_entries=24, ttl=3600)
+def cached_telemetry(source: str, season: int, event: str, session_label: str, round_number: int | None, drivers: tuple[str, ...]):
+    """One batched load (a single FastF1 session). Only complete results are cached in memory;
+    drivers that succeeded are also kept on disk, so a retry only loads the missing ones."""
+    frame = load_telemetry(source, SessionRequest(season, event, session_label, round_number), drivers)
+    loaded = set(frame["Driver"]) if "Driver" in frame else set()
+    missing = sorted(set(drivers) - loaded)
+    if missing:
+        raise PartialTelemetry(frame, missing)
     return frame
 
 
 def load_selected_telemetry(drivers: list[str]) -> tuple[pd.DataFrame, list[str]]:
-    frames, failed = [], []
-    for driver in sorted(drivers):
-        try:
-            frames.append(cached_driver_telemetry(source, int(season), event.strip(), session_label, int(selected_event["round"]), driver))
-        except Exception:  # FastF1 raises many types; the driver is reported as missing.
-            failed.append(driver)
-    return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), failed
+    try:
+        return cached_telemetry(source, int(season), event.strip(), session_label, int(selected_event["round"]), tuple(sorted(set(drivers)))), []
+    except PartialTelemetry as partial:
+        return partial.frame, partial.missing
+    except Exception:  # FastF1 raises many types; every driver is reported as missing.
+        return pd.DataFrame(), sorted(set(drivers))
 
 
 @st.cache_data(show_spinner=False, max_entries=40, ttl=12 * 3600)
@@ -116,12 +126,12 @@ def f1_account_panel():
         st.success("Compte F1 connecté")
         if st.button("Utiliser FastF1", key="use_f1", on_click=select_fastf1):
             cached_dataset.clear()
-            cached_driver_telemetry.clear()
+            cached_telemetry.clear()
             st.rerun()
         if st.button("Déconnecter le compte F1", key="disconnect_f1"):
             login.disconnect()
             cached_dataset.clear()
-            cached_driver_telemetry.clear()
+            cached_telemetry.clear()
             st.rerun()
     elif login.running():
         st.info("Connexion en attente, expiration après 5 minutes.")
@@ -284,12 +294,15 @@ if section == "Vue générale":
     with left:
         if race_like:
             st.markdown("<div class='section-title'>Écart cumulé en course</div>", unsafe_allow_html=True)
-            st.plotly_chart(plot_cumulative_gap(laps, selected_drivers, reference_driver), width="stretch")
+            try:
+                st.plotly_chart(plot_cumulative_gap(laps, selected_drivers, reference_driver), width="stretch")
+            except ValueError as exc:  # e.g. a non-starter chosen as reference
+                st.info(f"{exc} Choisis une autre référence dans la barre latérale.")
             st.caption("Écart au même numéro de tour : ce graphique ne représente pas un intervalle en direct. Aucune extrapolation après un abandon ; une donnée manquante interrompt la série.")
         else:
             st.markdown("<div class='section-title'>Temps au tour</div>", unsafe_allow_html=True)
             st.plotly_chart(plot_lap_times(laps, selected_drivers), width="stretch")
-            st.caption("Hors course, chaque tour est une tentative indépendante : pas d’écart cumulé ni de tours de retard. Classement par meilleur tour propre.")
+            st.caption("Hors course, chaque tour est une tentative indépendante : pas d’écart cumulé ni de tours de retard. Classement officiel s’il existe, sinon meilleur tour propre ; écart mesuré au meilleur tour propre de la séance.")
     with right:
         st.markdown("<div class='section-title'>Synthèse pilotes</div>", unsafe_allow_html=True)
         display_cols = [
@@ -367,10 +380,12 @@ if section == "Stratégie" and source != "Jolpica":
     st.plotly_chart(plot_strategy(laps, selected_drivers), width="stretch")
     st.caption("Pente en secondes par tour : variation observée, influencée par le carburant et le trafic. Moins de quatre tours propres : estimation indisponible.")
     st.markdown("<div class='section-title'>Relais et dégradation</div>", unsafe_allow_html=True)
+    stints = stint_summary(laps).query("Driver in @selected_drivers")
     st.dataframe(
-        stint_summary(laps).query("Driver in @selected_drivers"),
+        stints[list(STINT_COLUMNS)].rename(columns=STINT_COLUMNS),
         hide_index=True,
         width="stretch",
+        alt="Relais par pilote : pneu, tours, rythme moyen et pente",
     )
 
 if section == "Télémétrie" and source == "Jolpica":

@@ -151,13 +151,13 @@ def race_summary(laps: pd.DataFrame) -> pd.DataFrame:
     summary = summary.sort_values(["OfficialPosition", "Laps", "RaceTimeSeconds"], ascending=[True, False, True], na_position="last")
     leader = summary.iloc[0]
     summary["LapsBehind"] = leader["Laps"] - summary["Laps"]
-    summary["GapToLeaderSeconds"] = (summary["RaceTimeSeconds"] - leader["RaceTimeSeconds"]).where(
-        summary["LapsBehind"].eq(0)
-    )
-    if "OfficialRaceTimeSeconds" in summary:
-        # Do not mix penalty-adjusted official times with observed lap totals.
-        official_gap = summary["OfficialRaceTimeSeconds"] - leader["OfficialRaceTimeSeconds"]
-        summary["GapToLeaderSeconds"] = official_gap.where(summary["LapsBehind"].eq(0))
+    # Never mix penalty-adjusted official times with observed lap totals: use
+    # official times only when the leader has one, else complete observed timing.
+    if "OfficialRaceTimeSeconds" in summary and pd.notna(leader["OfficialRaceTimeSeconds"]):
+        times = summary["OfficialRaceTimeSeconds"]
+    else:
+        times = summary["Driver"].map(timing["ElapsedSeconds"].where(complete))
+    summary["GapToLeaderSeconds"] = (times - times.loc[leader.name]).where(summary["LapsBehind"].eq(0))
     return _format_summary(summary)
 
 
@@ -169,7 +169,9 @@ def session_summary(laps: pd.DataFrame) -> pd.DataFrame:
     summary = _summary_base(prepared)
     best = prepared.loc[prepared["IsCleanLap"]].groupby("Driver")["LapTimeSeconds"].min()
     summary["BestLapSeconds"] = summary["Driver"].map(best)
-    summary = summary.sort_values("BestLapSeconds", na_position="last", kind="stable")
+    # The official classification (knock-out rounds, deleted laps, penalties)
+    # takes priority over the fastest lap, as for races.
+    summary = summary.sort_values(["OfficialPosition", "BestLapSeconds"], na_position="last", kind="stable")
     summary["LapsBehind"] = 0
     summary["GapToLeaderSeconds"] = summary["BestLapSeconds"] - summary["BestLapSeconds"].min()
     summary["RaceTimeSeconds"] = np.nan
@@ -237,7 +239,7 @@ def cumulative_gap(laps: pd.DataFrame, reference_driver: str) -> pd.DataFrame:
         aggfunc="min",
     ).sort_index()
     if reference_driver not in pivot:
-        raise ValueError(f"Reference driver {reference_driver!r} is not available")
+        raise ValueError(f"Écart cumulé indisponible : aucun temps au tour pour {reference_driver}.")
 
     for driver in pivot:
         group = prepared[prepared["Driver"].eq(driver)]

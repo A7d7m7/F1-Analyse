@@ -242,12 +242,14 @@ def session_laps():
 def test_session_summary_orders_clean_best_laps_and_never_counts_laps_behind():
     result = metrics.session_summary(session_laps())
     assert result.columns.tolist() == SUMMARY_COLUMNS
-    assert result.Driver.tolist() == ["BBB", "DDD", "AAA", "CCC"]
-    assert result.BestLapSeconds.iloc[:3].tolist() == [78, 79, 80]
+    # Official classification first (AAA P1, BBB P3), then best clean lap; the gap is
+    # always measured to the session's fastest clean lap (BBB, 78 s).
+    assert result.Driver.tolist() == ["AAA", "BBB", "DDD", "CCC"]
+    assert result.BestLapSeconds.iloc[:3].tolist() == [80, 78, 79]
     assert pd.isna(result.BestLapSeconds.iloc[3])
-    assert result.Laps.tolist() == [1, 2, 3, 4]
+    assert result.Laps.tolist() == [3, 1, 2, 4]
     assert result.LapsBehind.tolist() == [0, 0, 0, 0]
-    assert result.Gap.tolist() == ["+0.000 s", "+1.000 s", "+2.000 s", "Indisponible"]
+    assert result.Gap.tolist() == ["+2.000 s", "+0.000 s", "+1.000 s", "Indisponible"]
     assert result.RaceTime.tolist() == ["-"] * 4
     assert result.RaceTimeSeconds.isna().all()
     assert result.Team.tolist() == [None] * 4
@@ -273,6 +275,6 @@ def test_summarise_dispatches_race_and_non_race_sessions(label):
         assert result.iloc[0].Driver == "AAA"
         assert result.iloc[0].RaceTimeSeconds == 243
     else:
-        assert result.iloc[0].Driver == "BBB"
+        assert result.iloc[0].Driver == "AAA"  # official P1 leads, even with a slower best lap
         assert result.RaceTime.eq("-").all()
         assert result.LapsBehind.eq(0).all()

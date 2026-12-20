@@ -73,3 +73,37 @@ def test_flags_from_object_columns_keep_boolean_semantics():
         frame = prepare_laps(laps)
     assert frame.IsCleanLap.tolist() == [True, False, False]
     assert frame.IsCleanLap.dtype == bool
+
+
+def test_report_with_non_starter_reference_explains_missing_gap():
+    import sys, pathlib
+    sys.path.insert(0, str(pathlib.Path(__file__).parent))
+    from test_jolpica import sample
+    html = build_report(sample(), {'season': 2024, 'event': 'Test', 'session': 'Race', 'source': 'Jolpica'}, ['AAA', 'BBB'], 'BBB')
+    assert 'aucun temps au tour pour BBB' in html
+
+
+def test_qualifying_respects_official_classification():
+    from f1_analysis.metrics import session_summary
+    laps = pd.DataFrame({
+        'Driver': ['POL', 'POL', 'P16', 'P16'], 'Team': 'T', 'LapNumber': [1, 2, 1, 2],
+        'LapTimeSeconds': [80.0, 79.0, 79.5, 81.0], 'IsAccurate': True,
+        'TrackStatus': ['1', '4', '1', '1'],  # pole lap set under a flag: not "clean"
+        'OfficialPosition': [1, 1, 16, 16],
+    })
+    assert session_summary(laps).Driver.tolist() == ['POL', 'P16']
+
+
+def test_missing_official_times_fall_back_to_complete_observed_timing():
+    laps = pd.DataFrame({
+        'Driver': ['A', 'A', 'B', 'B'], 'Team': 'T', 'LapNumber': [1, 2, 1, 2],
+        'LapTimeSeconds': [60.0, 60.0, 60.5, 60.5], 'OfficialPosition': [1, 1, 2, 2],
+        'OfficialRaceTimeSeconds': np.nan,
+    })
+    assert race_summary(laps).Gap.tolist() == ['+0.000 s', '+1.000 s']
+
+
+def test_report_summary_uses_readable_french_columns():
+    html = build_report(build_demo_laps(), {'season': 2024, 'event': 'Demo', 'session': 'Race', 'source': 'Demo'}, ['VER'], 'VER')
+    assert '<th>Rythme médian</th>' in html
+    assert 'MedianPaceSeconds' not in html and 'AveragePaceSeconds' not in html

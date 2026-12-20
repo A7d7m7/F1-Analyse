@@ -248,7 +248,7 @@ La suite couvre notamment :
 - les exports HTML et les vues Streamlit avec `AppTest` ;
 - le parcours local de connexion F1, sans identifiants réels.
 
-Les 143 tests fonctionnent **hors ligne** : une fixture bloque le réseau et isole le cache. L’intégration continue les exécute sur Python 3.11, 3.13 et 3.14. Ils ne garantissent pas la disponibilité des API ni la validité d’un abonnement F1 TV. La connexion réelle reste à effectuer par le propriétaire du compte.
+Les 149 tests fonctionnent **hors ligne** : une fixture bloque le réseau et isole le cache. L’intégration continue les exécute sur Python 3.11, 3.13 et 3.14. Ils ne garantissent pas la disponibilité des API ni la validité d’un abonnement F1 TV. La connexion réelle reste à effectuer par le propriétaire du compte.
 
 ## Compétences mises en pratique
 

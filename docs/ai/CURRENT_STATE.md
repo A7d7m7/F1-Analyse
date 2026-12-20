@@ -3,7 +3,7 @@
 **Branche d'intégration** : `fix/calendar-by-round` (worktree temporaire), destinée à être fusionnée dans `main` en local. Rien n'est poussé.
 
 ## Terminé
-B1 → B21 (voir [BACKLOG.md](BACKLOG.md)). Tests : **143 passés, 0 avertissement**, ~6 s, hors ligne.
+B1 → B21 (voir [BACKLOG.md](BACKLOG.md)). Tests : **149 passés, 0 avertissement**, ~6 s, hors ligne.
 
 ## En cours
 - Revue finale contradictoire par Codex de l'ensemble `main..fix/calendar-by-round`.

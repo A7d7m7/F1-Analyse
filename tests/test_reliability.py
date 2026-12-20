@@ -58,3 +58,18 @@ def test_report_is_self_contained_and_escapes_metadata():
     import re
     assert not re.search(r'<script[^>]+src=[\"\']https?://', report)
     assert 'plotly.js' in report
+
+
+def test_flags_from_object_columns_keep_boolean_semantics():
+    import warnings
+    laps = pd.DataFrame({
+        'Driver': ['A'] * 3, 'LapNumber': [1, 2, 3], 'LapTimeSeconds': [80.0, 81.0, 82.0],
+        'IsAccurate': pd.Series([True, None, True], dtype=object),
+        'Deleted': pd.Series([None, False, True], dtype=object),
+        'TrackStatus': ['1', '1', '1'],
+    })
+    with warnings.catch_warnings():
+        warnings.simplefilter('error')  # no pandas downcasting FutureWarning
+        frame = prepare_laps(laps)
+    assert frame.IsCleanLap.tolist() == [True, False, False]
+    assert frame.IsCleanLap.dtype == bool

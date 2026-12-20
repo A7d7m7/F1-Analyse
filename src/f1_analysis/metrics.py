@@ -12,6 +12,18 @@ def format_lap_time(seconds: float | int | None) -> str:
     return f"{minutes}:{remaining:06.3f}"
 
 
+def _flag(frame: pd.DataFrame, column: str, default: bool = False) -> pd.Series:
+    """Strict boolean column: missing values become ``default``.
+
+    Object columns (from JSON or FastF1) may hold None/NaN; ``~`` on an object
+    column would be an integer bitwise NOT (``~False == -1``), so convert first.
+    """
+    if column not in frame:
+        return pd.Series(default, index=frame.index, dtype=bool)
+    values = frame[column]
+    return values.map(lambda value: default if pd.isna(value) else bool(value)).astype(bool)
+
+
 def prepare_laps(laps: pd.DataFrame) -> pd.DataFrame:
     required = {"LapNumber", "Driver", "LapTimeSeconds"}
     missing = required - set(laps.columns)
@@ -24,17 +36,12 @@ def prepare_laps(laps: pd.DataFrame) -> pd.DataFrame:
     prepared["LapTimeSeconds"] = prepared["LapTimeSeconds"].astype(float)
     prepared["LapTimeFormatted"] = prepared["LapTimeSeconds"].map(format_lap_time)
 
-    if "IsPitLap" not in prepared:
-        prepared["IsPitLap"] = False
-    prepared["IsPitLap"] = prepared["IsPitLap"].fillna(False).astype(bool)
-
-    for flag in ["IsPitInLap", "IsPitOutLap"]:
-        if flag not in prepared:
-            prepared[flag] = prepared["IsPitLap"] if flag == "IsPitInLap" else False
-        prepared[flag] = prepared[flag].fillna(False).astype(bool)
+    prepared["IsPitLap"] = _flag(prepared, "IsPitLap")
+    prepared["IsPitInLap"] = _flag(prepared, "IsPitInLap") if "IsPitInLap" in prepared else prepared["IsPitLap"]
+    prepared["IsPitOutLap"] = _flag(prepared, "IsPitOutLap")
     status = prepared.get("TrackStatus", pd.Series("", index=prepared.index)).fillna("").astype(str)
-    accurate = prepared.get("IsAccurate", pd.Series(False, index=prepared.index)).fillna(False)
-    deleted = prepared.get("Deleted", pd.Series(False, index=prepared.index)).fillna(False)
+    accurate = _flag(prepared, "IsAccurate")
+    deleted = _flag(prepared, "Deleted")
     prepared["IsCleanLap"] = (
         ~prepared["IsPitLap"] & accurate & ~deleted
         & status.eq("1") & prepared["LapTimeSeconds"].gt(0)

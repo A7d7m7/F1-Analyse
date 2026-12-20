@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -11,81 +13,156 @@ from f1_analysis.metrics import cumulative_gap, prepare_laps
 PLOT_TEMPLATE = "plotly_dark"
 
 
-def _driver_color(driver: str) -> str:
-    return DRIVER_COLORS.get(driver, "#aabbcc")
-
-
 def driver_colors(frame, drivers):
-    import re
+    """Keep source/team colours and assign separate fallbacks to unknown drivers."""
     colors = {}
-    team_palette = {"Red Bull Racing": "#3671C6", "Ferrari": "#E8002D", "McLaren": "#FF8000", "Mercedes": "#27F4D2"}
+    team_palette = {
+        "Red Bull Racing": "#3671C6", "Ferrari": "#E8002D",
+        "McLaren": "#FF8000", "Mercedes": "#27F4D2",
+    }
     for driver in drivers:
         rows = frame[frame.Driver.eq(driver)]
-        color = str(rows.TeamColor.dropna().iloc[0]).lstrip("#") if "TeamColor" in rows and rows.TeamColor.notna().any() else ""
-        team = rows.Team.iloc[0] if "Team" in rows and len(rows) else ""
-        colors[driver] = "#" + color if re.fullmatch(r"[0-9a-fA-F]{6}", color) else team_palette.get(team, _driver_color(driver))
+        color = (
+            str(rows.TeamColor.dropna().iloc[0]).lstrip("#")
+            if "TeamColor" in rows and rows.TeamColor.notna().any() else ""
+        )
+        team = rows.Team.dropna().iloc[0] if "Team" in rows and rows.Team.notna().any() else ""
+        colors[driver] = (
+            "#" + color if re.fullmatch(r"[0-9a-fA-F]{6}", color)
+            else team_palette.get(team, DRIVER_COLORS.get(driver))
+        )
+
+    used = {color.lower() for color in colors.values() if color}
+    palette = [color for color in px.colors.qualitative.Light24 if color.lower() not in used]
+    palette = palette or px.colors.qualitative.Light24
+    unknown = [driver for driver, color in colors.items() if color is None]
+    for index, driver in enumerate(unknown):
+        colors[driver] = palette[index % len(palette)]
     return colors
+
+
+def _driver_styles(frame, drivers, colors):
+    """Assign styles before filtering laps, in the user's selected driver order."""
+    styles = {}
+    team_counts = {}
+    variants = [("solid", "circle"), ("dash", "diamond"), ("dot", "square")]
+    for driver in dict.fromkeys(drivers):
+        rows = frame[frame.Driver.eq(driver)]
+        teams = rows.Team.dropna() if "Team" in rows else pd.Series(dtype=str)
+        team = ("team", teams.iloc[0]) if len(teams) and teams.iloc[0] else ("color", colors[driver].lower())
+        index = team_counts.get(team, 0)
+        styles[driver] = variants[min(index, 2)]
+        team_counts[team] = index + 1
+    return styles
+
+
+def _value_hover(x_title, y_title, x_format=".0f", y_format=".3f"):
+    return (
+        "Pilote : %{customdata[0]}<br>"
+        f"{x_title} : %{{x:{x_format}}}<br>"
+        f"{y_title} : %{{y:{y_format}}}<extra></extra>"
+    )
+
+
+def _line_chart(
+    frame, source, drivers, *, x, y, y_title, x_title="Tour",
+    height=390, x_format=".0f", y_format=".3f",
+):
+    colors = driver_colors(source, drivers)
+    styles = _driver_styles(source, drivers, colors)
+    fig = px.line(
+        frame,
+        x=x,
+        y=y,
+        color="Driver",
+        color_discrete_map=colors,
+        category_orders={"Driver": list(dict.fromkeys(drivers))},
+        custom_data=["Driver"],
+        markers=True,
+        template=PLOT_TEMPLATE,
+        labels={x: x_title, y: y_title, "Driver": "Pilote"},
+    )
+    for trace in fig.data:
+        dash, symbol = styles[trace.name]
+        trace.update(
+            line_dash=dash,
+            marker_symbol=symbol,
+            connectgaps=False,
+            hovertemplate=_value_hover(x_title, y_title, x_format, y_format),
+        )
+    fig.update_layout(
+        height=height, xaxis_title=x_title, yaxis_title=y_title,
+        legend_title_text="Pilote", margin=dict(l=10, r=10, t=30, b=10),
+    )
+    return fig
+
+
+def _add_pit_markers(fig, frame, y, y_title, *, include_exit=True, y_format=".3f"):
+    events = [("IsPitInLap", "Entrée aux stands", "#f8fafc", "x")]
+    if include_exit:
+        events.append(("IsPitOutLap", "Sortie des stands", "#fbbf24", "cross"))
+    for flag, name, color, symbol in events:
+        if flag == "IsPitInLap" and flag not in frame:
+            flag = "IsPitLap"
+        if flag not in frame:
+            continue
+        pit_laps = frame[frame[flag].eq(True).fillna(False) & frame[y].notna()]
+        if pit_laps.empty:
+            continue
+        fig.add_trace(go.Scatter(
+            x=pit_laps["LapNumber"],
+            y=pit_laps[y],
+            mode="markers",
+            marker=dict(size=11, symbol=symbol, color=color),
+            name=name,
+            customdata=pit_laps[["Driver"]].to_numpy(),
+            hovertemplate=name + "<br>" + _value_hover("Tour", y_title, y_format=y_format),
+        ))
 
 
 def plot_lap_times(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
     frame = prepare_laps(laps)
     frame = frame[frame["Driver"].isin(drivers)]
-    fig = px.line(
-        frame,
-        x="LapNumber",
-        y="LapTimeSeconds",
-        color="Driver",
-        color_discrete_map=driver_colors(laps, drivers),
-        markers=True,
-        template=PLOT_TEMPLATE,
-        labels={"LapNumber": "Lap", "LapTimeSeconds": "Temps au tour (s)"},
+    fig = _line_chart(
+        frame, laps, drivers, x="LapNumber", y="LapTimeSeconds",
+        y_title="Temps au tour (s)", height=440,
     )
-    pit_laps = frame[frame["IsPitLap"]]
-    if not pit_laps.empty:
-        fig.add_trace(
-            go.Scatter(
-                x=pit_laps["LapNumber"],
-                y=pit_laps["LapTimeSeconds"],
-                mode="markers",
-                marker=dict(size=11, symbol="x", color="#111827"),
-                name="Pit stop",
-                hovertemplate="Pit stop lap %{x}<extra></extra>",
-            )
-        )
-    fig.update_layout(height=440, legend_title_text="", margin=dict(l=10, r=10, t=30, b=10))
+    _add_pit_markers(fig, frame, "LapTimeSeconds", "Temps au tour (s)")
     return fig
 
 
 def plot_rolling_pace(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
     frame = prepare_laps(laps)
     frame = frame[frame["Driver"].isin(drivers) & frame["IsPaceLap"]]
-    fig = px.line(
-        frame,
-        x="LapNumber",
-        y="RollingPace3",
-        color="Driver",
-        color_discrete_map=driver_colors(laps, drivers),
-        template=PLOT_TEMPLATE,
-        labels={"LapNumber": "Lap", "RollingPace3": "Rythme median 3 tours (s)"},
+    return _line_chart(
+        frame, laps, drivers, x="LapNumber", y="RollingPace3",
+        y_title="Rythme médian sur 3 tours (s)",
     )
-    fig.update_layout(height=390, legend_title_text="", margin=dict(l=10, r=10, t=30, b=10))
-    return fig
 
 
 def plot_cumulative_gap(laps: pd.DataFrame, drivers: list[str], reference_driver: str) -> go.Figure:
     gaps = cumulative_gap(laps, reference_driver)
     gaps = gaps[gaps["Driver"].isin(drivers)]
-    fig = px.line(
-        gaps,
-        x="LapNumber",
-        y="GapSeconds",
-        color="Driver",
-        color_discrete_map=driver_colors(laps, drivers),
-        template=PLOT_TEMPLATE,
-        labels={"LapNumber": "Lap", "GapSeconds": f"Ecart vs {reference_driver} (s)"},
+    fig = _line_chart(
+        gaps, laps, drivers, x="LapNumber", y="GapSeconds",
+        y_title=f"Écart vs {reference_driver} (s)",
     )
     fig.add_hline(y=0, line_width=1, line_dash="dot", line_color="#6b7280")
-    fig.update_layout(height=390, legend_title_text="", margin=dict(l=10, r=10, t=30, b=10))
+    return fig
+
+
+def plot_positions(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
+    """Show race positions without inventing positions for missing source data."""
+    frame = laps[laps["Driver"].isin(drivers)].copy()
+    if "Position" not in frame or not frame["Position"].notna().any():
+        raise ValueError("Positions tour par tour indisponibles pour cette source.")
+    frame = frame.sort_values(["Driver", "LapNumber"])
+    fig = _line_chart(
+        frame, laps, drivers, x="LapNumber", y="Position",
+        y_title="Position", y_format=".0f",
+    )
+    fig.update_yaxes(autorange="reversed", dtick=1, tickformat=".0f")
+    _add_pit_markers(fig, frame, "Position", "Position", include_exit=False, y_format=".0f")
     return fig
 
 
@@ -115,10 +192,10 @@ def plot_strategy(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
                 marker_color=COMPOUND_COLORS.get(compound, COMPOUND_COLORS["UNKNOWN"]),
                 marker_line=dict(color="#111827", width=1 if compound == "HARD" else 0),
                 name=compound,
-                customdata=[[row["EndLap"]]],
+                customdata=[[row["EndLap"], compound]],
                 hovertemplate=(
-                    f"{row['Driver']}<br>{compound}<br>"
-                    "Laps %{base}-%{customdata[0]}<extra></extra>"
+                    "Pilote : %{y}<br>Pneu : %{customdata[1]}<br>"
+                    "Tours %{base:.0f}–%{customdata[0]:.0f}<extra></extra>"
                 ),
                 showlegend=compound not in {trace.name for trace in fig.data},
             )
@@ -127,8 +204,8 @@ def plot_strategy(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
         template=PLOT_TEMPLATE,
         height=300,
         barmode="stack",
-        xaxis_title="Lap",
-        yaxis_title="",
+        xaxis_title="Tour",
+        yaxis_title="Pilote",
         legend_title_text="Pneu",
         margin=dict(l=10, r=10, t=30, b=10),
     )
@@ -145,32 +222,42 @@ def plot_sector_box(laps: pd.DataFrame, drivers: list[str]) -> go.Figure:
         var_name="Sector",
         value_name="Seconds",
     ).dropna()
-    sectors["Sector"] = sectors["Sector"].str.replace("Seconds", "", regex=False)
+    sectors["Sector"] = sectors["Sector"].map({
+        "Sector1Seconds": "Secteur 1", "Sector2Seconds": "Secteur 2", "Sector3Seconds": "Secteur 3",
+    })
     fig = px.box(
         sectors,
         x="Sector",
         y="Seconds",
         color="Driver",
         color_discrete_map=driver_colors(laps, drivers),
+        custom_data=["Driver"],
         template=PLOT_TEMPLATE,
-        labels={"Seconds": "Temps (s)"},
+        labels={"Sector": "Secteur", "Seconds": "Temps (s)", "Driver": "Pilote"},
     )
-    fig.update_layout(height=360, legend_title_text="", margin=dict(l=10, r=10, t=30, b=10))
+    fig.update_traces(hovertemplate=(
+        "Pilote : %{customdata[0]}<br>Secteur : %{x}<br>"
+        "Temps (s) : %{y:.3f}<extra></extra>"
+    ))
+    fig.update_layout(
+        height=360, xaxis_title="Secteur", yaxis_title="Temps (s)",
+        legend_title_text="Pilote", margin=dict(l=10, r=10, t=30, b=10),
+    )
     return fig
 
 
 def plot_telemetry(telemetry: pd.DataFrame, drivers: list[str], metric: str) -> go.Figure:
     frame = telemetry[telemetry["Driver"].isin(drivers)]
-    fig = px.line(
-        frame,
-        x="Distance",
-        y=metric,
-        color="Driver",
-        color_discrete_map=driver_colors(telemetry, drivers),
-        template=PLOT_TEMPLATE,
-        labels={"Distance": "Distance (m)", metric: {"Speed": "Vitesse (km/h)", "Throttle": "Accélérateur (%)", "Brake": "Frein actif (0/1)", "RPM": "Régime (tr/min)", "nGear": "Rapport", "DRS": "Code DRS"}.get(metric, metric)},
-    )
+    label = {
+        "Speed": "Vitesse (km/h)", "Throttle": "Accélérateur (%)",
+        "Brake": "Frein actif (0/1)", "RPM": "Régime (tr/min)",
+        "nGear": "Rapport", "DRS": "Code DRS", "ElapsedSeconds": "Temps écoulé (s)",
+    }.get(metric, "Valeur")
     if metric == "Brake" and not frame.empty and pd.to_numeric(frame["Brake"]).max() > 1:
-        fig.update_yaxes(title="Frein synthétique (%)")
-    fig.update_layout(height=430, legend_title_text="", margin=dict(l=10, r=10, t=30, b=10))
-    return fig
+        label = "Frein synthétique (%)"
+    value_format = ".0f" if metric in {"RPM", "nGear", "DRS"} or label == "Frein actif (0/1)" else ".3f"
+    return _line_chart(
+        frame, telemetry, drivers, x="Distance", y=metric,
+        x_title="Distance (m)", y_title=label, height=430,
+        x_format=".1f", y_format=value_format,
+    )

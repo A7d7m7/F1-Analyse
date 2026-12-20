@@ -19,13 +19,20 @@ def telemetry_delta(telemetry, driver, reference):
     return pd.DataFrame({"Distance": distance, "DeltaSeconds": delta - delta[0]})
 
 
-def gain_zones(delta, count=10):
-    groups = np.array_split(np.arange(len(delta)), count)
-    return pd.DataFrame([{
-        "Début (m)": round(delta.iloc[g[0]].Distance),
-        "Fin (m)": round(delta.iloc[g[-1]].Distance),
-        "Variation écart (s)": round(delta.iloc[g[-1]].DeltaSeconds - delta.iloc[g[0]].DeltaSeconds, 3),
-    } for g in groups if len(g) > 1])
+def gain_zones(delta: pd.DataFrame, count: int = 10) -> pd.DataFrame:
+    """Interpolate shared zone boundaries, conserving the unrounded total delta."""
+    if count < 1:
+        raise ValueError("Le nombre de zones doit être positif.")
+    if delta.empty:
+        return pd.DataFrame(columns=["Début (m)", "Fin (m)", "Variation écart (s)"])
+    ordered = delta.sort_values("Distance")
+    edges = np.linspace(ordered["Distance"].min(), ordered["Distance"].max(), count + 1)
+    edge_delta = np.interp(edges, ordered["Distance"], ordered["DeltaSeconds"])
+    return pd.DataFrame({
+        "Début (m)": edges[:-1],
+        "Fin (m)": edges[1:],
+        "Variation écart (s)": np.diff(edge_delta),
+    })
 
 
 def simulate_strategy(laps, driver, stop, shift, pit_loss, degradation):

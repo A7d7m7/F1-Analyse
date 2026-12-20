@@ -1,15 +1,32 @@
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 import pandas as pd
 
 
+logger = logging.getLogger(__name__)
+
+SUMMARY_COLUMNS = [
+    "Driver", "Team", "Laps", "BestLapSeconds", "BestLap", "MedianPaceSeconds",
+    "MedianPace", "AveragePaceSeconds", "CleanLaps", "PitStops", "OfficialPosition",
+    "ResultStatus", "LapsBehind", "GapToLeaderSeconds", "Gap", "RaceTimeSeconds", "RaceTime",
+]
+
+
+class LapDataError(ValueError):
+    """Lap data is missing columns required for analysis."""
+
+
 def format_lap_time(seconds: float | int | None) -> str:
-    if seconds is None or pd.isna(seconds):
+    """Format a duration after rounding it to whole milliseconds."""
+    if seconds is None or pd.isna(seconds) or not np.isfinite(seconds):
         return "-"
-    minutes = int(seconds // 60)
-    remaining = float(seconds) - minutes * 60
-    return f"{minutes}:{remaining:06.3f}"
+    milliseconds = round(float(seconds) * 1000)
+    minutes, remaining = divmod(milliseconds, 60_000)
+    whole_seconds, fraction = divmod(remaining, 1000)
+    return f"{minutes}:{whole_seconds:02d}.{fraction:03d}"
 
 
 def _flag(frame: pd.DataFrame, column: str, default: bool = False) -> pd.Series:
@@ -25,15 +42,26 @@ def _flag(frame: pd.DataFrame, column: str, default: bool = False) -> pd.Series:
 
 
 def prepare_laps(laps: pd.DataFrame) -> pd.DataFrame:
+    """Validate lap keys and timings, then derive pace and elapsed-time columns."""
     required = {"LapNumber", "Driver", "LapTimeSeconds"}
     missing = required - set(laps.columns)
     if missing:
-        raise ValueError(f"Missing required lap columns: {sorted(missing)}")
+        raise LapDataError(f"Missing required lap columns: {sorted(missing)}")
 
     prepared = laps.copy()
-    prepared = prepared.sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
+    prepared["LapNumber"] = pd.to_numeric(prepared["LapNumber"], errors="coerce")
+    prepared["LapTimeSeconds"] = pd.to_numeric(prepared["LapTimeSeconds"], errors="coerce")
+    numbers = prepared["LapNumber"]
+    valid_numbers = np.isfinite(numbers) & numbers.ge(1) & numbers.eq(np.floor(numbers))
+    prepared = prepared.loc[valid_numbers & prepared["Driver"].notna()].copy()
+    duplicates = prepared.duplicated(["Driver", "LapNumber"], keep="first")
+    if duplicates.any():
+        logger.warning("Ignoring %d duplicate (Driver, LapNumber) rows; keeping the first occurrence.", duplicates.sum())
+    prepared = prepared.loc[~duplicates].sort_values(["Driver", "LapNumber"]).reset_index(drop=True)
     prepared["LapNumber"] = prepared["LapNumber"].astype(int)
     prepared["LapTimeSeconds"] = prepared["LapTimeSeconds"].astype(float)
+    times = prepared["LapTimeSeconds"]
+    prepared["LapTimeSeconds"] = times.where(np.isfinite(times) & times.gt(0))
     prepared["LapTimeFormatted"] = prepared["LapTimeSeconds"].map(format_lap_time)
 
     prepared["IsPitLap"] = _flag(prepared, "IsPitLap")
@@ -57,57 +85,103 @@ def prepare_laps(laps: pd.DataFrame) -> pd.DataFrame:
         .groupby("Driver")["CleanLapTime"]
         .transform(lambda values: values.rolling(3, min_periods=1).median())
     )
-    prepared["CumulativeRaceTime"] = (
-        prepared.sort_values(["Driver", "LapNumber"])
-        .groupby("Driver")["LapTimeSeconds"]
-        .cumsum()
-    )
+    counted_times = prepared["LapTimeSeconds"].where(~_flag(prepared, "FastF1Generated"))
+    prepared["CumulativeRaceTime"] = counted_times.groupby(prepared["Driver"]).cumsum()
     return prepared
 
 
-def race_summary(laps: pd.DataFrame) -> pd.DataFrame:
-    prepared = prepare_laps(laps)
-
+def _summary_base(prepared: pd.DataFrame) -> pd.DataFrame:
+    """Aggregate pace, completed laps and optional classification fields."""
+    if "Team" not in prepared:
+        prepared = prepared.assign(Team=None)
     summary = prepared.groupby("Driver").agg(
-        Team=("Team", "first"), Laps=("LapNumber", "max"),
+        Team=("Team", "first"),
         BestLapSeconds=("CleanLapTime", "min"), MedianPaceSeconds=("CleanLapTime", "median"),
         AveragePaceSeconds=("CleanLapTime", "mean"), CleanLaps=("IsCleanLap", "sum"),
-        PitStops=("IsPitInLap", "sum"), RaceTimeSeconds=("CumulativeRaceTime", "last"),
+        PitStops=("IsPitInLap", "sum"),
     ).reset_index()
+    counted = prepared.loc[~_flag(prepared, "FastF1Generated")]
+    last_laps = counted.groupby("Driver")["LapNumber"].max()
+    summary["Laps"] = summary["Driver"].map(last_laps).fillna(0).astype(int)
     for column in ["OfficialPosition", "ResultStatus", "OfficialLaps", "OfficialPitStops", "OfficialRaceTimeSeconds"]:
         if column in prepared:
             summary = summary.merge(prepared.groupby("Driver")[column].first(), on="Driver", how="left")
     if "OfficialLaps" in summary:
-        summary["Laps"] = summary["OfficialLaps"]
-        summary["PitStops"] = summary["OfficialPitStops"]
+        summary["Laps"] = summary["OfficialLaps"].fillna(summary["Laps"])
+    if "OfficialPitStops" in summary:
+        summary["PitStops"] = summary["OfficialPitStops"].fillna(summary["PitStops"])
     if "OfficialPosition" not in summary:
         summary["OfficialPosition"] = np.nan
     if "ResultStatus" not in summary:
         summary["ResultStatus"] = "Inconnu"
-    summary = summary.sort_values(["OfficialPosition", "Laps", "RaceTimeSeconds"], ascending=[True, False, True], na_position="last")
-    leader = summary.iloc[0] if len(summary) else None
-    summary["LapsBehind"] = (leader["Laps"] - summary["Laps"]) if leader is not None else 0
-    # A partial sum is never a race gap: missing timing invalidates the comparison.
-    complete = prepared.groupby("Driver").apply(
-        lambda g: g["LapTimeSeconds"].notna().all() and set(g["LapNumber"]) == set(range(1, int(g["LapNumber"].max()) + 1)),
-        include_groups=False,
-    )
-    valid = summary["Driver"].map(complete).fillna(False)
-    leader_valid = bool(complete.get(leader["Driver"], False)) if leader is not None else False
-    summary["GapToLeaderSeconds"] = (summary["RaceTimeSeconds"] - leader["RaceTimeSeconds"]).where(
-        summary["LapsBehind"].eq(0) & valid & leader_valid
-    ) if leader is not None else np.nan
-    if "OfficialRaceTimeSeconds" in summary:
-        official = summary["OfficialRaceTimeSeconds"] - summary.iloc[0]["OfficialRaceTimeSeconds"]
-        summary["GapToLeaderSeconds"] = official.where(summary["LapsBehind"].eq(0))
-    summary["Gap"] = summary.apply(lambda r: f"+{int(r.LapsBehind)} tour(s)" if r.LapsBehind > 0 else (f"{r.GapToLeaderSeconds:+.3f} s" if pd.notna(r.GapToLeaderSeconds) else "Indisponible"), axis=1)
+    return summary
+
+
+def _format_summary(summary: pd.DataFrame) -> pd.DataFrame:
+    """Add display durations and preserve optional official result columns."""
+    summary["Gap"] = [
+        f"+{int(behind)} tour(s)" if behind > 0 else
+        (f"{gap:+.3f} s" if pd.notna(gap) else "Indisponible")
+        for behind, gap in zip(summary["LapsBehind"], summary["GapToLeaderSeconds"])
+    ]
     for target, source in [("BestLap", "BestLapSeconds"), ("MedianPace", "MedianPaceSeconds"), ("RaceTime", "RaceTimeSeconds")]:
         summary[target] = summary[source].map(format_lap_time)
-    return summary
+    extras = [column for column in summary if column not in SUMMARY_COLUMNS]
+    return summary[SUMMARY_COLUMNS + extras].reset_index(drop=True)
+
+
+def race_summary(laps: pd.DataFrame) -> pd.DataFrame:
+    """Rank race results, using official durations or complete recorded timing."""
+    prepared = prepare_laps(laps)
+    if prepared.empty:
+        return pd.DataFrame(columns=SUMMARY_COLUMNS)
+    summary = _summary_base(prepared)
+    counted = prepared.loc[~_flag(prepared, "FastF1Generated")]
+    timing = counted.groupby("Driver").agg(
+        ObservedLaps=("LapNumber", "size"), LastLap=("LapNumber", "max"),
+        TimedLaps=("LapTimeSeconds", "count"), ElapsedSeconds=("LapTimeSeconds", "sum"),
+    )
+    # Unique positive lap numbers cover 1..N exactly when their count equals N.
+    complete = timing["ObservedLaps"].eq(timing["LastLap"]) & timing["TimedLaps"].eq(timing["ObservedLaps"])
+    summary["RaceTimeSeconds"] = summary["Driver"].map(timing["ElapsedSeconds"].where(complete))
+    if "OfficialRaceTimeSeconds" in summary:
+        summary["RaceTimeSeconds"] = summary["OfficialRaceTimeSeconds"].fillna(summary["RaceTimeSeconds"])
+    summary = summary.sort_values(["OfficialPosition", "Laps", "RaceTimeSeconds"], ascending=[True, False, True], na_position="last")
+    leader = summary.iloc[0]
+    summary["LapsBehind"] = leader["Laps"] - summary["Laps"]
+    summary["GapToLeaderSeconds"] = (summary["RaceTimeSeconds"] - leader["RaceTimeSeconds"]).where(
+        summary["LapsBehind"].eq(0)
+    )
+    if "OfficialRaceTimeSeconds" in summary:
+        # Do not mix penalty-adjusted official times with observed lap totals.
+        official_gap = summary["OfficialRaceTimeSeconds"] - leader["OfficialRaceTimeSeconds"]
+        summary["GapToLeaderSeconds"] = official_gap.where(summary["LapsBehind"].eq(0))
+    return _format_summary(summary)
+
+
+def session_summary(laps: pd.DataFrame) -> pd.DataFrame:
+    """Rank qualifying or practice by each driver's fastest clean lap."""
+    prepared = prepare_laps(laps)
+    if prepared.empty:
+        return pd.DataFrame(columns=SUMMARY_COLUMNS)
+    summary = _summary_base(prepared)
+    best = prepared.loc[prepared["IsCleanLap"]].groupby("Driver")["LapTimeSeconds"].min()
+    summary["BestLapSeconds"] = summary["Driver"].map(best)
+    summary = summary.sort_values("BestLapSeconds", na_position="last", kind="stable")
+    summary["LapsBehind"] = 0
+    summary["GapToLeaderSeconds"] = summary["BestLapSeconds"] - summary["BestLapSeconds"].min()
+    summary["RaceTimeSeconds"] = np.nan
+    return _format_summary(summary)
+
+
+def summarise(laps: pd.DataFrame, session_label: str) -> pd.DataFrame:
+    """Choose race classification or best-lap ranking for the session type."""
+    return race_summary(laps) if session_label in {"Race", "Sprint"} else session_summary(laps)
 
 
 def stint_summary(laps: pd.DataFrame) -> pd.DataFrame:
     prepared = prepare_laps(laps)
+    prepared = prepared.loc[~_flag(prepared, "FastF1Generated")].copy()
     if "Stint" not in prepared:
         prepared["Stint"] = 1
     if "Compound" not in prepared:
@@ -153,6 +227,7 @@ def calculate_degradation(stint_laps: pd.DataFrame) -> float:
 
 def cumulative_gap(laps: pd.DataFrame, reference_driver: str) -> pd.DataFrame:
     prepared = prepare_laps(laps)
+    prepared = prepared.loc[~_flag(prepared, "FastF1Generated")]
     pivot = prepared.pivot_table(
         index="LapNumber",
         columns="Driver",

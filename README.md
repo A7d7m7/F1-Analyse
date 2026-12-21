@@ -1,12 +1,15 @@
 # F1 Race Strategy Analytics
 
+[![CI](https://github.com/A7d7m7/F1-Analyse/actions/workflows/ci.yml/badge.svg)](https://github.com/A7d7m7/F1-Analyse/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.13%20%7C%203.14-blue)
+
 **Comprendre la performance en Formule 1 à travers les données.**
 
 Un dashboard interactif pour comparer les pilotes, explorer leur rythme en course et replacer leurs performances dans leur contexte : arrêts aux stands, relais et télémétrie selon la source disponible.
 
-Développé en **Python** avec **Streamlit**, **pandas**, **NumPy** et **Plotly**, le projet associe visualisation, intégration d’API et calculs statistiques. **Jolpica est la source gratuite par défaut** ; une démonstration locale permet de découvrir l’application sans accès réseau, et FastF1 donne accès à des analyses plus détaillées avec un compte adapté.
+Développé en **Python** avec **Streamlit**, **pandas**, **NumPy** et **Plotly**, le projet associe visualisation, intégration d’API et calculs statistiques. Deux sources **gratuites et sans compte** : **Jolpica** (par défaut, courses depuis 1996) et **OpenF1** (2023 et après, avec pneus, secteurs et télémétrie). Une démonstration locale fonctionne sans réseau, et FastF1 donne accès aux archives détaillées avec un abonnement F1 TV.
 
-[Prise en main](#prise-en-main) · [Fonctionnalités](#fonctionnalités) · [Sources de données](#sources-de-données) · [Méthodologie](#méthodologie-et-limites) · [Architecture](#architecture) · [Tests](#tests)
+[Prise en main](#prise-en-main) · [Fonctionnalités](#fonctionnalités) · [Sources de données](#sources-de-données) · [Méthodologie](#méthodologie-et-limites) · [Architecture](#architecture) · [Tests](#tests) · [Dépannage](#dépannage)
 
 ## Pourquoi ce projet ?
 
@@ -37,11 +40,11 @@ En qualifications et en essais, chaque tour est une tentative indépendante : le
 
 ### Examiner les arrêts et les stratégies
 
-Avec Jolpica, affichage des tours d’arrêt et des durées enregistrées. Avec FastF1 ou la démo, accès supplémentaire aux gommes, aux relais et à une estimation de la variation des temps par relais.
+Avec Jolpica, affichage des tours d’arrêt et des durées enregistrées. Avec OpenF1, FastF1 ou la démo, accès supplémentaire aux gommes, aux relais (y compris l’âge des pneus montés) et à une estimation de la variation des temps par relais.
 
 ### Approfondir avec la télémétrie
 
-Avec FastF1 ou la démo : comparaison de la vitesse, de l’accélérateur, du freinage, du régime moteur, des rapports et du DRS. Un alignement par distance permet de visualiser l’écart temporel et les portions où un pilote gagne du temps.
+Avec OpenF1 (gratuit), FastF1 ou la démo : comparaison de la vitesse, de l’accélérateur, du freinage, du régime moteur, des rapports et du DRS. Un alignement par distance permet de visualiser l’écart temporel et les portions où un pilote gagne du temps.
 
 ### Explorer un scénario alternatif
 
@@ -106,6 +109,8 @@ py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
+Sur Kali, Debian ou Ubuntu récents, installer sans environnement virtuel provoque l’erreur `externally-managed-environment` : c’est voulu par le système. Activer `.venv` (ou appeler directement `.venv/bin/pip` et `.venv/bin/python`), ne pas utiliser `--break-system-packages`.
+
 ### 3. Installer et lancer
 
 ```bash
@@ -121,9 +126,11 @@ Ouvrir [localhost:8501](http://localhost:8501). Pour arrêter le serveur, utilis
 
 1. Garder la source **Jolpica** et sélectionner **2024 → Monaco Grand Prix → Race**.
 2. Choisir deux pilotes et un pilote de référence.
-3. Explorer **Vue générale**, **Rythme**, puis **Stratégie**.
-4. Dans **Données et rapport**, préparer puis télécharger le rapport HTML.
-5. Passer à **Demo locale** pour découvrir la télémétrie et la simulation sans abonnement.
+3. Explorer **Vue générale** (écarts, positions), puis **Rythme** (significativité de l’écart).
+4. Passer à **OpenF1** sur la même course : **Stratégie** affiche les pneus, **Télémétrie** compare vitesse et freinage, **Simulation** déplace un arrêt.
+5. Dans **Données et rapport**, préparer puis télécharger le rapport HTML.
+
+Le premier chargement d’une course prend quelques secondes (~4 s avec OpenF1, ~9 s avec Jolpica) ; les suivants sont instantanés grâce au cache local.
 
 Une course future ou dont les résultats ne sont pas encore publiés affiche un message explicite.
 
@@ -158,7 +165,7 @@ Une course est identifiée par **(saison, manche)**, jamais par son nom : les no
 
 Les résultats officiels sont prioritaires. À défaut, l’ordre indicatif repose sur le nombre de tours parcourus puis le temps cumulé. Un pilote ayant parcouru moins de tours ne passe donc pas devant simplement parce que son temps total est plus court.
 
-Les écarts cumulés comparent **un même numéro de tour** : ils ne représentent pas un intervalle en direct. Les données manquantes interrompent les comparaisons et un temps total n’est jamais affiché si un tour manque. L’écart final utilise les temps officiels (pénalités incluses) lorsqu’ils sont disponibles, avec Jolpica comme avec FastF1. Les pilotes classés sans aucun tour (non-partants) restent dans le classement.
+Les écarts cumulés comparent **un même numéro de tour** : ils ne représentent pas un intervalle en direct. Les données manquantes interrompent les comparaisons et un temps total n’est jamais affiché si un tour manque. Avec OpenF1, l’écart est mesuré à la ligne grâce à l’heure de début de chaque tour : un tour sans durée (drapeau rouge) n’interrompt pas la série. L’écart final utilise les temps officiels (pénalités incluses) lorsqu’ils sont disponibles, avec chacune des trois sources réelles. Les pilotes classés sans aucun tour (non-partants) restent dans le classement.
 
 ### Significativité de l’écart de rythme
 
@@ -167,6 +174,7 @@ Intervalle bootstrap percentile à 95 % de la différence des médianes (2 000 r
 ### Rythme
 
 - **Jolpica** : exclusion du tour d’arrêt et du tour suivant. Sans drapeaux ni statut de suppression, le rythme peut encore inclure Safety Car, VSC et trafic. Aucun tour n’est certifié propre.
+- **OpenF1** : exclusion des tours de stands, des tours supprimés par les commissaires (sauf s’ils sont rétablis) et des tours qui chevauchent une période de Safety Car, de VSC ou de drapeau rouge, d’après les messages de la direction de course. Les drapeaux jaunes locaux ne sont pas filtrés.
 - **FastF1 et démo** : utilisation des tours avec temps positif, indicateur de précision valide, non supprimés, hors stands et avec statut de piste entièrement vert. Un statut inconnu est exclu.
 
 Ces filtres réduisent certains biais sans rendre identiques les conditions de chaque pilote.
@@ -185,7 +193,8 @@ Les constats du rapport sont calculés à partir des données. Aucun modèle d�
 
 - Cache mémoire Streamlit pour les données chargées, avec expiration après une heure.
 - Cache JSON des données préparées dans `data/cache/prepared` (jamais de pickle), réutilisable après redémarrage : 30 jours pour les saisons passées, dont les données ne changent plus, 6 heures pour la saison en cours. Une entrée illisible ou d’un autre schéma est rechargée.
-- Pagination Jolpica des chronos, requêtes espacées, délais réseau bornés et nouvelle tentative brève en cas de limite (HTTP 429).
+- Pagination Jolpica des chronos (100 par page, ~16 pages par course), requêtes espacées, délais réseau bornés et nouvelle tentative brève en cas de limite (HTTP 429).
+- OpenF1 : une requête par type de données (~8 par séance) ; télémétrie limitée au meilleur tour de chaque pilote sélectionné, mise en cache par pilote.
 - Dossiers de cache créés avec des droits réservés à l’utilisateur : le cache FastF1 utilise pickle.
 - Télémétrie FastF1 chargée uniquement dans sa section, avec extraction et cache par pilote : un pilote en échec est nommé et retenté, sans masquer les autres.
 - Calcul des vues uniquement lorsqu’elles sont sélectionnées.
@@ -253,35 +262,46 @@ La suite couvre notamment :
 
 Les 160 tests fonctionnent **hors ligne** : une fixture bloque le réseau et isole le cache. L’intégration continue les exécute sur Python 3.11, 3.13 et 3.14. Ils ne garantissent pas la disponibilité des API ni la validité d’un abonnement F1 TV. La connexion réelle reste à effectuer par le propriétaire du compte.
 
+## Dépannage
+
+| Symptôme | Cause | Solution |
+|---|---|---|
+| `externally-managed-environment` à l’installation | `pip` du système utilisé au lieu de celui de `.venv` | `source .venv/bin/activate`, puis relancer l’installation |
+| Erreur du type `unexpected keyword argument` après une mise à jour du code | Le serveur Streamlit garde en mémoire l’ancienne version des modules de `src/` | Arrêter le serveur (`Ctrl+C`) et le relancer |
+| « Limite Jolpica atteinte » ou « Limite OpenF1 atteinte » | Quota de requêtes de l’API dépassé | Patienter quelques minutes ; les courses déjà chargées restent disponibles |
+| « Calendrier hors ligne » dans la barre latérale | Jolpica injoignable | Copie embarquée utilisée ; vérifier la connexion |
+| Push refusé (`403` ou `workflow scope`) | Jeton GitHub sans droit d’écriture ou sans droit sur les workflows | Jeton à accès fin : *Contents* et *Workflows* en *Read and write* |
+
 ## Compétences mises en pratique
 
 | Domaine | Mise en œuvre |
 |---|---|
-| Intégration de données | API HTTP, pagination, normalisation et sources complémentaires |
+| Intégration de données | Trois API (Jolpica, OpenF1, FastF1), pagination, limites de débit, normalisation vers un contrat commun |
 | Analyse | Agrégations, médianes mobiles, régression linéaire et interpolation |
 | Visualisation | Graphiques interactifs, unités explicites et tableaux de lecture |
 | Développement Python | Modules séparés, cache et gestion des erreurs |
-| Qualité | Tests de cas limites, tests d’interface et documentation des hypothèses |
+| Qualité | 160 tests hors ligne, intégration continue, validation sur données réelles, documentation des hypothèses |
 | Restitution | Exports CSV, rapport HTML et documentation technique |
 
 ## Pistes d’évolution
 
 Ces éléments sont des améliorations envisagées, pas des fonctionnalités disponibles :
 
-- comparer les rythmes à conditions comparables (gomme, âge du pneu, phase de course) avec FastF1 ;
+- comparer les rythmes à conditions comparables (gomme, âge du pneu, phase de course) avec OpenF1 ou FastF1 ;
 - détecter les undercuts et overcuts à partir des positions et des tours d’arrêt ;
 - construire un modèle de stratégie par gomme avec hypothèses calibrées et erreur mesurée ;
 - publier une démonstration accessible en ligne avec des données adaptées au partage public.
 
 ## Documentation et contributions
 
-Le dossier [docs/Obsidian](docs/Obsidian/Accueil.md) peut être ouvert comme coffre Obsidian. Il reste également consultable comme ensemble de fichiers Markdown. Le [guide de présentation](docs/Guide-presentation.md) rassemble une présentation courte et les réponses aux questions techniques.
+Le [journal des versions](docs/CHANGELOG.md) résume les évolutions ; l’[architecture technique](docs/ARCHITECTURE.md) décrit le contrat de données commun aux sources. Le dossier [docs/Obsidian](docs/Obsidian/Accueil.md) peut être ouvert comme coffre Obsidian. Il reste également consultable comme ensemble de fichiers Markdown. Le [guide de présentation](docs/Guide-presentation.md) rassemble une présentation courte et les réponses aux questions techniques.
 
 Pour proposer une amélioration ou signaler un problème, ouvrir une [issue](https://github.com/A7d7m7/F1-Analyse/issues) avec la source sélectionnée, la saison, le Grand Prix et les étapes de reproduction. Ne pas joindre de mot de passe, de jeton ou de cookie de connexion.
 
 ## Sources et crédits
 
-- [Jolpica F1](https://github.com/jolpica/jolpica-f1) — résultats, temps au tour et arrêts.
+- [Jolpica F1](https://github.com/jolpica/jolpica-f1) — résultats, temps au tour, arrêts et calendriers.
+- [OpenF1](https://openf1.org) — tours, pneus, positions, messages de course et télémétrie (2023+).
 - [FastF1](https://github.com/theOehrly/Fast-F1) — accès aux données détaillées F1.
 - [Streamlit](https://streamlit.io/) — interface web Python.
 - [Plotly](https://plotly.com/python/) — visualisations interactives.
